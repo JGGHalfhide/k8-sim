@@ -1,0 +1,67 @@
+id: rbac-0004
+title: config-watcher needs to read ConfigMaps from the API
+type: rbac
+severity: medium
+difficulty: 2
+domains: [ckad:security, cka:cluster-architecture]
+par_seconds: 480
+images: [curlimages/curl:8.11.1]
+description: |
+  `config-watcher` reads ConfigMaps straight from the Kubernetes API, using the token mounted in
+  its pod. Right now it runs as the namespace's `default` ServiceAccount and gets **403**.
+
+  Give it its own identity: ServiceAccount **`config-watcher`**, allowed to **get, list and
+  watch ConfigMaps** in this namespace, and nothing else (in particular, no Secrets). Run the
+  Deployment as that ServiceAccount. Don't grant anything to `default`.
+setup:
+  steps:
+    - apply: setup/watcher.yaml
+    - wait: deployment/config-watcher --for=condition=Available
+checks:
+  - name: From its pod, config-watcher can list ConfigMaps (HTTP 200)
+    run: |
+      kubectl -n "$NS" rollout status deploy/config-watcher --timeout=45s >/dev/null &&
+      [ "$(bash checks/api-call.sh configmaps)" = 200 ]
+  - name: config-watcher runs as ServiceAccount config-watcher, which can get/list/watch ConfigMaps
+    run: |
+      [ "$(kubectl -n "$NS" get deploy config-watcher -o jsonpath='{.spec.template.spec.serviceAccountName}')" = config-watcher ] &&
+      for v in get list watch; do
+        kubectl auth can-i $v configmaps -n "$NS" --as=system:serviceaccount:$NS:config-watcher | grep -qx yes || exit 1
+      done
+  - name: config-watcher can't read Secrets or change ConfigMaps; default SA has no extra access
+    kind: guard
+    run: |
+      as=--as=system:serviceaccount:$NS:config-watcher
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i update configmaps -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i list configmaps -n "$NS" --as=system:serviceaccount:$NS:default | grep -qx no &&
+      [ "$(bash checks/api-call.sh secrets)" = 403 ]
+hints:
+  - tier: 1
+    text: Three objects are needed. An identity, a set of permissions, and the link between them. Then the pod must use the identity.
+  - tier: 2
+    text: "`kubectl create serviceaccount`, `kubectl create role --verb=… --resource=configmaps`, `kubectl create rolebinding --serviceaccount=<ns>:<sa>`, then `kubectl set serviceaccount deploy/…`."
+  - tier: 3
+    text: "`kubectl create sa config-watcher; kubectl create role config-watcher --verb=get,list,watch --resource=configmaps; kubectl create rolebinding config-watcher --role=config-watcher --serviceaccount=t-rbac-0004:config-watcher; kubectl set serviceaccount deploy/config-watcher config-watcher`"
+solution:
+  explanation: |
+    Pods authenticate as their ServiceAccount through the token the kubelet mounts. A dedicated
+    ServiceAccount with a narrow Role keeps the blast radius small: granting the namespace's
+    `default` account would give the permissions to every pod that doesn't pick an account.
+    Changing `serviceAccountName` rolls out new pods with the new token.
+  commands:
+    - kubectl create serviceaccount config-watcher
+    - kubectl create role config-watcher --verb=get,list,watch --resource=configmaps
+    - kubectl create rolebinding config-watcher --role=config-watcher --serviceaccount=t-rbac-0004:config-watcher
+    - kubectl set serviceaccount deploy/config-watcher config-watcher
+shortcuts:
+  - kubectl -n "$NS" create rolebinding default-view --clusterrole=view --serviceaccount="$NS:default"
+  - >-
+    kubectl -n "$NS" create sa config-watcher && kubectl -n "$NS" create rolebinding config-watcher --clusterrole=edit --serviceaccount="$NS:config-watcher" &&
+    kubectl -n "$NS" set serviceaccount deploy/config-watcher config-watcher
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 37.4

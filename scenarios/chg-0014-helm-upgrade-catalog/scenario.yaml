@@ -1,0 +1,70 @@
+id: chg-0014
+title: Upgrade catalog to chart 1.5.0
+type: change
+severity: medium
+difficulty: 2
+domains: [ckad:deployment, cka:cluster-architecture]
+par_seconds: 420
+requires: [helm]
+images: [nginx:1.27]
+description: |
+  Release **`catalog`** runs chart version 1.4.0 with team-specific settings. Chart **1.5.0** is in
+  your ticket working directory (`charts/catalog-1.5.0`); it adds a `region` value.
+
+  Upgrade the release to chart 1.5.0 with **`region=eu-lab`**, keeping **every setting the
+  release has today**. Both replicas must be running the new revision.
+setup:
+  steps:
+    - run: setup/install.sh
+checks:
+  - name: Release catalog is deployed from chart catalog-1.5.0
+    run: |
+      helm -n "$NS" list -o json | python3 -Ic '
+      import json, sys
+      r = [x for x in json.load(sys.stdin) if x["name"] == "catalog"]
+      sys.exit(0 if r and r[0]["status"] == "deployed" and r[0]["chart"] == "catalog-1.5.0" else 1)'
+  - name: The release keeps replicaCount 2, LOG_LEVEL=warn and CACHE_TTL=300, and sets region eu-lab
+    run: |
+      helm -n "$NS" get values catalog -a -o json | python3 -Ic '
+      import json, sys
+      v = json.load(sys.stdin)
+      ok = (v["replicaCount"] == 2 and v["config"].get("LOG_LEVEL") == "warn"
+            and str(v["config"].get("CACHE_TTL")) == "300" and v.get("region") == "eu-lab")
+      sys.exit(0 if ok else 1)'
+  - name: 2 ready catalog pods see REGION=eu-lab and LOG_LEVEL=warn
+    run: |
+      kubectl -n "$NS" rollout status deploy/catalog --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.status.readyReplicas}')" = 2 ] &&
+      [ "$(kubectl -n "$NS" exec deploy/catalog -- sh -c 'echo $REGION $LOG_LEVEL')" = "eu-lab warn" ]
+  - name: The release kept its history and the charts are unchanged
+    kind: guard
+    run: |
+      [ "$(helm -n "$NS" history catalog -o json | python3 -Ic 'import json,sys; print(json.load(sys.stdin)[0]["revision"])')" = 1 ] &&
+      diff -r "$SCENARIO_DIR/files/charts" "$WORKDIR/charts" >/dev/null
+hints:
+  - tier: 1
+    text: "`helm get values catalog` shows the settings the release was installed with. What happens to them on an upgrade?"
+  - tier: 2
+    text: "`helm upgrade` with a new chart starts from that chart's defaults unless you pass the old values again (`--reuse-values` or `-f`)."
+  - tier: 3
+    text: "`helm upgrade catalog charts/catalog-1.5.0 --reuse-values --set region=eu-lab`"
+solution:
+  explanation: |
+    By default `helm upgrade` renders the new chart with its own defaults plus only the values
+    given on that command line, so the release's earlier `--set` values would silently be dropped
+    (replicas back to 1, log level back to info). `--reuse-values` carries the previous
+    user-supplied values over. With a new chart version, `--reset-then-reuse-values` (or keeping a
+    values file in version control) is safer still, because it also picks up the new chart's
+    defaults.
+  commands:
+    - helm get values catalog
+    - helm upgrade catalog charts/catalog-1.5.0 --reuse-values --set region=eu-lab
+shortcuts:
+  - helm -n "$NS" upgrade catalog charts/catalog-1.5.0 --set region=eu-lab
+  - kubectl -n "$NS" set env deploy/catalog REGION=eu-lab
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 121.2

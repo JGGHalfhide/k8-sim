@@ -1,0 +1,2 @@
+{{ .Release.Name }} is running {{ .Values.replicaCount }} replica(s) of {{ .Values.image.repository }}:{{ .Values.image.tag }}.
+Service: {{ .Release.Name }} ({{ .Values.service.type }}, port {{ .Values.service.port }})

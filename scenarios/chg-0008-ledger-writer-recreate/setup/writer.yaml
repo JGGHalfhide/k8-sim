@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-writer
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ledger-writer}
+  template:
+    metadata:
+      labels: {app: ledger-writer}
+    spec:
+      containers:
+        - name: writer
+          image: nginx:1.27

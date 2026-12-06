@@ -1,0 +1,59 @@
+id: sec-0010
+title: edge runs as root with SYS_ADMIN
+type: security
+severity: critical
+difficulty: 1
+domains: [cks:microservice-vulnerabilities, cks:system-hardening, ckad:security]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  Penetration test finding on the `edge` web server: it runs as **root** and holds the
+  **SYS_ADMIN** and **NET_ADMIN** capabilities, which make a container escape much easier.
+
+  `edge` serves on port 8080 and needs no special privileges. Make its container run as a
+  **non-root user** with **no Linux capabilities at all** and **no privilege escalation**. It must
+  keep serving at `http://edge` for the `client` pod.
+setup:
+  steps:
+    - apply: setup/edge.yaml
+    - wait: deployment/edge --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: The edge process runs as a non-root UID with an empty effective capability set
+    run: |
+      kubectl -n "$NS" rollout status deploy/edge --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" exec deploy/edge -- id -u)" != 0 ] &&
+      kubectl -n "$NS" exec deploy/edge -- grep -q '^CapEff:\s*0000000000000000$' /proc/1/status
+  - name: edge drops ALL capabilities and disallows privilege escalation
+    run: |
+      [ "$(kubectl -n "$NS" get deploy edge -o jsonpath='{.spec.template.spec.containers[0].securityContext.capabilities.drop} {.spec.template.spec.containers[0].securityContext.capabilities.add} {.spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation}')" = '["ALL"]  false' ]
+  - name: client still gets the edge page from http://edge
+    kind: guard
+    run: kubectl -n "$NS" exec client -- wget -qO- -T 3 http://edge | grep -qx edge
+hints:
+  - tier: 1
+    text: Look at the container's `securityContext`. What it adds, and what user it runs as by default.
+  - tier: 2
+    text: "Removing the `add` list isn't enough: root still gets the runtime's default capability set. Drop `ALL` and run as a non-zero UID."
+  - tier: 3
+    text: "Container `securityContext: {runAsUser: 1000, runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}`."
+solution:
+  explanation: |
+    Capabilities split root's powers; SYS_ADMIN alone is close to full root on the node.
+    Removing the added ones still leaves the runtime defaults (CHOWN, SETUID, NET_RAW…) for a
+    root process. `drop: [ALL]` with a non-root UID gives an empty effective set, and
+    `allowPrivilegeEscalation: false` stops setuid binaries from regaining privileges. Port 8080
+    needs no capability (only ports below 1024 do).
+  commands:
+    - |
+      kubectl patch deploy edge --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/securityContext","value":
+        {"runAsUser":1000,"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]'
+shortcuts:
+  - "kubectl -n \"$NS\" patch deploy edge --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/securityContext/capabilities/add\"}]'"
+  - "kubectl -n \"$NS\" patch deploy edge --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/securityContext\",\"value\":{\"capabilities\":{\"drop\":[\"ALL\"]},\"allowPrivilegeEscalation\":false}}]'"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 118.2

@@ -1,0 +1,52 @@
+id: inv-0013
+title: Which revision enabled surge pricing?
+type: investigate
+severity: low
+difficulty: 1
+domains: [ckad:deployment, cka:workloads-scheduling]
+par_seconds: 180
+images: [nginx:1.27]
+description: |
+  Customers complained about price spikes. The `pricing` Deployment records a change cause for
+  every rollout, and one of them **enabled surge pricing**.
+
+  Which **revision number** of `pricing` was that? (You may need to roll back to the revision
+  before it.)
+answer:
+  prompt: revision number
+setup:
+  steps:
+    - run: setup/history.sh
+checks:
+  - name: Answer is the revision whose change cause enabled surge pricing
+    run: |
+      want=$(kubectl -n "$NS" get rs -l app=pricing -o jsonpath='{range .items[*]}{.metadata.annotations.deployment\.kubernetes\.io/revision} {.metadata.annotations.kubernetes\.io/change-cause}{"\n"}{end}' | grep 'enable surge pricing' | cut -d' ' -f1)
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -dc 0-9)" = "$want" ]
+  - name: pricing's rollout history is intact
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get rs -l app=pricing --no-headers | wc -l)" -ge 4 ]'
+hints:
+  - tier: 1
+    text: Deployments keep their old ReplicaSets, and each one remembers why it was created.
+  - tier: 2
+    text: "`kubectl rollout history deploy/pricing` lists revisions with their CHANGE-CAUSE."
+  - tier: 3
+    text: "`kubectl rollout history deploy/pricing | grep -i surge`"
+solution:
+  explanation: |
+    `kubectl rollout history` lists each revision of a Deployment (one per ReplicaSet) with the
+    `kubernetes.io/change-cause` annotation it was created with. `--revision=N` shows that
+    revision's pod template, and `kubectl rollout undo --to-revision=N` returns to it.
+  commands:
+    - kubectl rollout history deploy/pricing
+  answer: |
+    kubectl -n "$NS" get rs -l app=pricing -o jsonpath='{range .items[*]}{.metadata.annotations.deployment\.kubernetes\.io/revision} {.metadata.annotations.kubernetes\.io/change-cause}{"\n"}{end}' | grep 'enable surge pricing' | cut -d' ' -f1
+shortcuts:
+  - kubectl -n "$NS" get deploy pricing -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'
+  - echo 1
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 26.4

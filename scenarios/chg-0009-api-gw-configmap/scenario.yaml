@@ -1,0 +1,65 @@
+id: chg-0009
+title: Move api-gw settings into a ConfigMap
+type: change
+severity: low
+difficulty: 1
+domains: [ckad:configuration]
+par_seconds: 300
+images: [busybox:1.36]
+description: |
+  `api-gw` has its settings hard-coded as environment variables in the Deployment. Operations
+  want to manage them separately.
+
+  Move all three settings (`LOG_LEVEL`, `UPSTREAM`, `TIMEOUT`, same values) into ConfigMap
+  **`api-gw-config`** and load it into the container as environment variables. No setting may
+  remain hard-coded in the Deployment. Both replicas must run with the same values as before.
+setup:
+  steps:
+    - apply: setup/gw.yaml
+    - wait: deployment/api-gw --for=condition=Available
+checks:
+  - name: ConfigMap api-gw-config holds the three settings
+    run: |
+      [ "$(kubectl -n "$NS" get cm api-gw-config -o jsonpath='{.data.LOG_LEVEL} {.data.UPSTREAM} {.data.TIMEOUT}')" = "info http://orders:8080 30s" ]
+  - name: api-gw has no literal env values and loads api-gw-config
+    run: |
+      [ -z "$(kubectl -n "$NS" get deploy api-gw -o jsonpath='{.spec.template.spec.containers[0].env[*].value}')" ] &&
+      kubectl -n "$NS" get deploy api-gw -o jsonpath='{.spec.template.spec.containers[0].envFrom[*].configMapRef.name} {.spec.template.spec.containers[0].env[*].valueFrom.configMapKeyRef.name}' | grep -qw api-gw-config
+  - name: Both api-gw replicas run with the original values
+    kind: guard
+    run: |
+      kubectl -n "$NS" rollout status deploy/api-gw --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy api-gw -o jsonpath='{.status.readyReplicas}')" = 2 ] &&
+      for p in $(kubectl -n "$NS" get pods -l app=api-gw --field-selector=status.phase=Running -o name); do
+        [ "$(kubectl -n "$NS" exec "$p" -- sh -c 'echo $LOG_LEVEL $UPSTREAM $TIMEOUT')" = "info http://orders:8080 30s" ] || exit 1
+      done
+hints:
+  - tier: 1
+    text: "`kubectl create configmap … --from-literal` builds the ConfigMap. `kubectl set env --from=configmap/…` can load it."
+  - tier: 2
+    text: "`envFrom: [{configMapRef: {name: api-gw-config}}]` loads every key as a variable. The old `env` entries must go, or their literal values remain."
+  - tier: 3
+    text: "Create the ConfigMap, then `kubectl patch deploy api-gw --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/env\"},{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/envFrom\",\"value\":[{\"configMapRef\":{\"name\":\"api-gw-config\"}}]}]'`."
+solution:
+  explanation: |
+    With `envFrom`, every key of the ConfigMap becomes an environment variable, so settings change
+    without touching the Deployment (pods still need a restart to see new values). Explicit `env`
+    entries win over `envFrom` for the same name, so the old literals must be removed. Note that
+    `kubectl set env --from=configmap/x` writes individual `configMapKeyRef` entries, which also
+    satisfies "not hard-coded".
+  commands:
+    - kubectl create configmap api-gw-config --from-literal=LOG_LEVEL=info --from-literal=UPSTREAM=http://orders:8080 --from-literal=TIMEOUT=30s
+    - "kubectl patch deploy api-gw --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/env\"},{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/envFrom\",\"value\":[{\"configMapRef\":{\"name\":\"api-gw-config\"}}]}]'"
+shortcuts:
+  - >-
+    kubectl -n "$NS" create configmap api-gw-config --from-literal=LOG_LEVEL=info --from-literal=UPSTREAM=http://orders:8080 --from-literal=TIMEOUT=30s &&
+    kubectl -n "$NS" patch deploy api-gw --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/envFrom","value":[{"configMapRef":{"name":"api-gw-config"}}]}]'
+  - >-
+    kubectl -n "$NS" create configmap api-gw-config --from-literal=LOG_LEVEL=debug --from-literal=UPSTREAM=http://orders:8080 --from-literal=TIMEOUT=30s &&
+    kubectl -n "$NS" patch deploy api-gw --type=json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/env"},{"op":"add","path":"/spec/template/spec/containers/0/envFrom","value":[{"configMapRef":{"name":"api-gw-config"}}]}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 77.6

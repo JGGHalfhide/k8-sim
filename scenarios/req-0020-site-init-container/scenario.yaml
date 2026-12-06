@@ -1,0 +1,101 @@
+id: req-0020
+title: Build the site at startup with an init container
+type: request
+severity: low
+difficulty: 2
+domains: [ckad:application-design, ckad:configuration]
+par_seconds: 480
+images: [nginx:1.27, busybox:1.36]
+description: |
+  Create Deployment **`site`** (1 replica) and Service **`site`** (port 80) where the page is
+  generated at pod startup:
+
+  - an **init container** named `build` (`busybox:1.36`) writes `index.html` containing the line
+    `site ready` to a shared **emptyDir** volume
+  - the main container `web` (`nginx:1.27`) serves that volume from `/usr/share/nginx/html`
+
+  `http://site` from the `client` pod must return `site ready`.
+setup:
+  steps:
+    - apply: setup/client.yaml
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: client gets "site ready" from http://site
+    run: |
+      for i in 1 2 3 4 5; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 http://site 2>/dev/null | grep -qx 'site ready' && exit 0
+        sleep 2
+      done; exit 1
+  - name: site has init container build and container web sharing an emptyDir
+    run: |
+      [ "$(kubectl -n "$NS" get deploy site -o jsonpath='{.spec.template.spec.initContainers[*].name} {.spec.template.spec.containers[*].name}')" = "build web" ] &&
+      v=$(kubectl -n "$NS" get deploy site -o jsonpath='{.spec.template.spec.containers[0].volumeMounts[?(@.mountPath=="/usr/share/nginx/html")].name}') &&
+      [ -n "$v" ] &&
+      kubectl -n "$NS" get deploy site -o jsonpath="{.spec.template.spec.initContainers[0].volumeMounts[*].name}" | grep -qw "$v" &&
+      kubectl -n "$NS" get deploy site -o jsonpath="{.spec.template.spec.volumes[?(@.name==\"$v\")].emptyDir}" | grep -q '{'
+  - name: The page isn't shipped in a ConfigMap
+    kind: guard
+    run: '! kubectl -n "$NS" get cm -o jsonpath="{.items[*].data}" | grep -q "site ready"'
+hints:
+  - tier: 1
+    text: Init containers run to completion before the app containers start, and can share volumes with them.
+  - tier: 2
+    text: "Declare one `emptyDir` volume and mount it in both containers: wherever `build` writes it, and at `/usr/share/nginx/html` in `web`."
+  - tier: 3
+    text: "`initContainers: [{name: build, image: busybox:1.36, command: [sh, -c, 'echo site ready > /work/index.html'], volumeMounts: [{name: html, mountPath: /work}]}]`"
+solution:
+  explanation: |
+    Init containers run in order and must succeed before the app containers start, which makes
+    them a good place for one-off preparation: rendering files, waiting for dependencies,
+    migrations. An `emptyDir` lives as long as the pod and is shared by all of its containers.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: site
+      spec:
+        replicas: 1
+        selector:
+          matchLabels: {app: site}
+        template:
+          metadata:
+            labels: {app: site}
+          spec:
+            initContainers:
+              - name: build
+                image: busybox:1.36
+                command: [sh, -c, 'echo "site ready" > /work/index.html']
+                volumeMounts: [{name: html, mountPath: /work}]
+            containers:
+              - name: web
+                image: nginx:1.27
+                volumeMounts: [{name: html, mountPath: /usr/share/nginx/html}]
+            volumes:
+              - name: html
+                emptyDir: {}
+      ---
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: site
+      spec:
+        selector: {app: site}
+        ports: [{port: 80}]
+      EOF
+shortcuts:
+  - >-
+    kubectl -n "$NS" create configmap site-html --from-literal=index.html='site ready' &&
+    kubectl -n "$NS" create deployment site --image=nginx:1.27 &&
+    kubectl -n "$NS" patch deploy site -p '{"spec":{"template":{"spec":{"volumes":[{"name":"html","configMap":{"name":"site-html"}}],"containers":[{"name":"nginx","volumeMounts":[{"name":"html","mountPath":"/usr/share/nginx/html"}]}]}}}}' &&
+    kubectl -n "$NS" expose deploy site --port 80
+  - >-
+    kubectl -n "$NS" create deployment site --image=nginx:1.27 && kubectl -n "$NS" expose deploy site --port 80 &&
+    kubectl -n "$NS" rollout status deploy/site --timeout=60s && kubectl -n "$NS" exec deploy/site -- sh -c 'echo "site ready" > /usr/share/nginx/html/index.html'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 93.2

@@ -1,0 +1,69 @@
+id: chg-0007
+title: Ship three catalog changes as one rollout
+type: change
+severity: medium
+difficulty: 2
+domains: [ckad:deployment, cka:workloads-scheduling]
+par_seconds: 420
+images: [nginx:1.27, nginx:1.27-alpine]
+description: |
+  The change board approved **one** rollout of `catalog` carrying three changes:
+
+  - image `nginx:1.27-alpine`
+  - memory limit **128Mi** on the `catalog` container
+  - environment variable `CACHE_MODE=warm`
+
+  Each rollout restarts every replica, so the result must be **exactly one new revision**
+  (revision 2), not one per change. Keep the existing Deployment (don't recreate it) and its 3
+  replicas.
+setup:
+  steps:
+    - apply: setup/catalog.yaml
+    - wait: deployment/catalog --for=condition=Available
+    - run: setup/record-uid.sh
+checks:
+  - name: catalog runs nginx:1.27-alpine with a 128Mi limit and CACHE_MODE=warm
+    run: |
+      [ "$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.spec.template.spec.containers[0].image} {.spec.template.spec.containers[0].resources.limits.memory} {.spec.template.spec.containers[0].env[?(@.name=="CACHE_MODE")].value}')" = "nginx:1.27-alpine 128Mi warm" ]
+  - name: All 3 replicas are updated and ready, at revision 2
+    run: |
+      kubectl -n "$NS" rollout status deploy/catalog --timeout=60s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision} {.status.readyReplicas} {.status.updatedReplicas}')" = "2 3 3" ]
+  - name: It is the original Deployment with 3 replicas
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.metadata.uid} {.spec.replicas}')" = "$(kubectl get ns "$NS" -o jsonpath='{.metadata.annotations.ktl\.lab/deploy-uid}') 3" ]
+hints:
+  - tier: 1
+    text: Every change to a Deployment's pod template starts a rollout. You can either make all changes in one edit, or tell the Deployment to hold off.
+  - tier: 2
+    text: "`kubectl rollout pause` stops template changes from rolling out until `kubectl rollout resume`."
+  - tier: 3
+    text: "`kubectl rollout pause deploy/catalog`, then `kubectl set image …`, `kubectl set resources … --limits=memory=128Mi`, `kubectl set env … CACHE_MODE=warm`, then `kubectl rollout resume deploy/catalog`."
+solution:
+  explanation: |
+    Each `kubectl set …` changes the pod template and would trigger its own rollout (and its own
+    revision). Pausing the Deployment lets you stack changes; `rollout resume` rolls them out
+    together as one new ReplicaSet, revision 2. A single `kubectl apply` or `kubectl edit` with all
+    three changes works too.
+  commands:
+    - kubectl rollout pause deploy/catalog
+    - kubectl set image deploy/catalog catalog=nginx:1.27-alpine
+    - kubectl set resources deploy/catalog -c catalog --limits=memory=128Mi
+    - kubectl set env deploy/catalog CACHE_MODE=warm
+    - kubectl rollout resume deploy/catalog
+shortcuts:
+  - >-
+    kubectl -n "$NS" set image deploy/catalog catalog=nginx:1.27-alpine && sleep 2 &&
+    kubectl -n "$NS" set resources deploy/catalog -c catalog --limits=memory=128Mi && sleep 2 &&
+    kubectl -n "$NS" set env deploy/catalog CACHE_MODE=warm
+  - >-
+    kubectl -n "$NS" delete deploy catalog && kubectl -n "$NS" create deployment catalog --image=nginx:1.27-alpine --replicas=3 &&
+    kubectl -n "$NS" rollout pause deploy/catalog && kubectl -n "$NS" set resources deploy/catalog --limits=memory=128Mi &&
+    kubectl -n "$NS" set env deploy/catalog CACHE_MODE=warm && kubectl -n "$NS" rollout resume deploy/catalog
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 82.1

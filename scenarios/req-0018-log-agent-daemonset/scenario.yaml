@@ -1,0 +1,95 @@
+id: req-0018
+title: Run the log agent on every worker node
+type: request
+severity: low
+difficulty: 1
+domains: [cka:workloads-scheduling, ckad:application-design]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  Observability wants a log agent on **every worker node** (not on the control plane). Create a
+  DaemonSet **`log-agent`** in your namespace:
+
+  - image `busybox:1.36`, command `sh -c 'while true; do ls /host/var/log > /dev/null; sleep 60; done'`
+  - the node's `/var/log` mounted **read-only** at `/host/var/log` (hostPath)
+
+  Every worker node must run exactly one ready agent.
+checks:
+  - name: DaemonSet log-agent runs one ready pod on each worker node
+    run: |
+      workers=$(kubectl get nodes --no-headers -l '!node-role.kubernetes.io/control-plane' | wc -l)
+      kubectl -n "$NS" rollout status ds/log-agent --timeout=60s >/dev/null &&
+      [ "$(kubectl -n "$NS" get ds log-agent -o jsonpath='{.status.desiredNumberScheduled} {.status.numberReady}')" = "$workers $workers" ]
+  - name: /var/log is mounted read-only from the host at /host/var/log
+    run: |
+      [ "$(kubectl -n "$NS" get ds log-agent -o jsonpath='{.spec.template.spec.volumes[0].hostPath.path}')" = /var/log ] &&
+      [ "$(kubectl -n "$NS" get ds log-agent -o jsonpath='{.spec.template.spec.containers[0].volumeMounts[0].mountPath} {.spec.template.spec.containers[0].volumeMounts[0].readOnly}')" = "/host/var/log true" ]
+  - name: No log-agent pod runs on the control plane
+    kind: guard
+    run: |
+      ! kubectl -n "$NS" get pods -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -qx ktl-server
+hints:
+  - tier: 1
+    text: A DaemonSet runs one pod per eligible node. There's no `kubectl create daemonset`; write the YAML (a Deployment manifest is a good start).
+  - tier: 2
+    text: The control plane carries a taint, so a DaemonSet without tolerations already skips it. Don't add a blanket toleration.
+  - tier: 3
+    text: "`kind: DaemonSet`, no `replicas`/`strategy`, volume `{name: logs, hostPath: {path: /var/log}}` mounted at `/host/var/log` with `readOnly: true`."
+solution:
+  explanation: |
+    A DaemonSet schedules one pod on every node that its pod template tolerates and selects.
+    `ktl-server` is tainted `CriticalAddonsOnly=true:NoExecute`, so without a toleration the agent
+    runs only on the workers. Mounting `/var/log` read-only keeps the agent from altering host logs.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: log-agent
+      spec:
+        selector:
+          matchLabels: {app: log-agent}
+        template:
+          metadata:
+            labels: {app: log-agent}
+          spec:
+            containers:
+              - name: agent
+                image: busybox:1.36
+                command: [sh, -c, 'while true; do ls /host/var/log > /dev/null; sleep 60; done']
+                volumeMounts:
+                  - {name: logs, mountPath: /host/var/log, readOnly: true}
+            volumes:
+              - name: logs
+                hostPath: {path: /var/log}
+      EOF
+shortcuts:
+  - |
+    cat <<'EOF' | kubectl -n "$NS" apply -f -
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: log-agent
+    spec:
+      selector:
+        matchLabels: {app: log-agent}
+      template:
+        metadata:
+          labels: {app: log-agent}
+        spec:
+          tolerations: [{operator: Exists}]
+          containers:
+            - name: agent
+              image: busybox:1.36
+              command: [sh, -c, 'while true; do ls /host/var/log > /dev/null; sleep 60; done']
+              volumeMounts: [{name: logs, mountPath: /host/var/log, readOnly: true}]
+          volumes: [{name: logs, hostPath: {path: /var/log}}]
+    EOF
+  - kubectl -n "$NS" create deployment log-agent --image=busybox:1.36 --replicas=2 -- sleep 86400
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 72.8

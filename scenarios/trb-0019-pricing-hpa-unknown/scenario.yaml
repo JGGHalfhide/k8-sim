@@ -1,0 +1,52 @@
+id: trb-0019
+title: pricing autoscaler shows <unknown> targets
+type: troubleshoot
+severity: medium
+difficulty: 1
+domains: [cka:workloads-scheduling, ckad:configuration]
+par_seconds: 360
+images: [nginx:1.27]
+description: |
+  HPA **`pricing`** never scales: `kubectl get hpa` shows `cpu: <unknown>/60%`. metrics-server
+  is healthy (`kubectl top pods` works).
+
+  Make the autoscaler work. Its policy (CPU at 60%, 1–4 replicas) is correct: keep it.
+setup:
+  steps:
+    - apply: setup/pricing.yaml
+    - wait: deployment/pricing --for=condition=Available
+checks:
+  - name: HPA pricing reads current CPU utilisation
+    run: |
+      [ "$(kubectl -n "$NS" get hpa pricing -o jsonpath='{.status.conditions[?(@.type=="ScalingActive")].status}')" = True ] &&
+      [ -n "$(kubectl -n "$NS" get hpa pricing -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}')" ]
+  - name: HPA policy is unchanged (CPU 60%, 1-4 replicas, targets Deployment pricing)
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get hpa pricing -o jsonpath='{.spec.minReplicas} {.spec.maxReplicas} {.spec.scaleTargetRef.name} {.spec.metrics[0].resource.name} {.spec.metrics[0].resource.target.averageUtilization}')" = "1 4 pricing cpu 60" ] &&
+      [ "$(kubectl -n "$NS" get hpa pricing -o jsonpath='{.spec.metrics[*].type}')" = Resource ]
+hints:
+  - tier: 1
+    text: "`kubectl describe hpa pricing` explains why it can't compute a value."
+  - tier: 2
+    text: Utilization is a percentage of something the pods must declare.
+  - tier: 3
+    text: "Give the container a CPU request, e.g. `kubectl set resources deploy/pricing --requests=cpu=50m`."
+solution:
+  explanation: |
+    A Utilization target is usage divided by the containers' CPU **requests**. `pricing` declared
+    none, so the HPA reported "missing request for cpu" and `<unknown>`. With a request the
+    ratio exists and the HPA becomes ScalingActive (it takes up to a minute for metrics to
+    arrive).
+  commands:
+    - kubectl set resources deploy/pricing --requests=cpu=50m,memory=32Mi
+shortcuts:
+  - >-
+    kubectl -n "$NS" patch hpa pricing --type=json -p '[{"op":"replace","path":"/spec/metrics/0/resource/target","value":{"type":"AverageValue","averageValue":"10m"}}]'
+  - kubectl -n "$NS" delete hpa pricing && kubectl -n "$NS" scale deploy pricing --replicas=2
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 81.0

@@ -1,0 +1,58 @@
+id: rbac-0007
+title: Read-only access for the QA team
+type: rbac
+severity: low
+difficulty: 1
+domains: [cka:cluster-architecture, ckad:security]
+par_seconds: 300
+images: []
+description: |
+  Members of the identity-provider group **`qa-team`** need **read-only** access to most
+  resources in your namespace (pods, deployments, services, configmaps, logs…), but **not
+  Secrets**. New QA members join the group, so grant the **group**, not individual users.
+
+  Use the built-in read-only ClusterRole rather than writing your own rules, through a RoleBinding
+  named **`qa-team-view`**.
+checks:
+  - name: A qa-team member can read pods, deployments and logs in the namespace
+    run: |
+      as="--as=qa-alex --as-group=qa-team"
+      kubectl auth can-i list pods -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i list deployments.apps -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i get pods --subresource=log -n "$NS" $as | grep -qx yes
+  - name: qa-team can't read Secrets or change anything, and only through RoleBinding qa-team-view
+    run: |
+      as="--as=qa-alex --as-group=qa-team"
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create pods -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i delete deployments.apps -n "$NS" $as | grep -qx no &&
+      [ "$(kubectl -n "$NS" get rolebinding qa-team-view -o jsonpath='{.roleRef.kind}/{.roleRef.name} {.subjects[0].kind}/{.subjects[0].name}')" = "ClusterRole/view Group/qa-team" ]
+  - name: Users outside qa-team get nothing; qa-team gets nothing in other namespaces
+    kind: guard
+    run: |
+      kubectl auth can-i list pods -n "$NS" --as=qa-alex | grep -qx no &&
+      kubectl auth can-i list pods -n kube-system --as=qa-alex --as-group=qa-team | grep -qx no
+hints:
+  - tier: 1
+    text: "Kubernetes ships ClusterRoles for common access levels: `kubectl get clusterroles | grep -v system:`."
+  - tier: 2
+    text: A RoleBinding may reference a **ClusterRole**; the permissions then apply only inside the RoleBinding's namespace. Subjects can be users, groups or ServiceAccounts.
+  - tier: 3
+    text: "`kubectl create rolebinding qa-team-view --clusterrole=view --group=qa-team`"
+solution:
+  explanation: |
+    The built-in `view` ClusterRole is read-only and deliberately excludes Secrets (reading them
+    could reveal ServiceAccount tokens, which would be an escalation path). Binding it with a
+    *RoleBinding* limits it to this namespace, and binding the *group* means membership in the
+    identity provider controls access, not RBAC edits.
+  commands:
+    - kubectl create rolebinding qa-team-view --clusterrole=view --group=qa-team
+shortcuts:
+  - kubectl -n "$NS" create rolebinding qa-team-view --clusterrole=edit --group=qa-team
+  - kubectl -n "$NS" create rolebinding qa-team-view --clusterrole=view --user=qa-alex
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 72.3

@@ -106,6 +106,27 @@ Hostnames and NodePorts must be unique per scenario (use `$NS` in hostnames).
   ~30 MB is OOMKilled at a 24Mi limit and fits in 64Mi.
 - `sleep` as PID 1 ignores SIGTERM; teardown force-deletes pods so this costs nothing.
 
+## More lessons from authoring
+
+- `wget` exits non-zero on HTTP errors (404 from Traefik's default route), so a "can't reach"
+  guard built on `! wget …` passes even when the connection works. Test reachability with
+  `nc -z -w 3 <ip> <port>`; test content with `wget`.
+- A deny-all *ingress* policy already blocks traffic *to* a pod: to prove an *egress*
+  restriction, target something with no ingress policy (Traefik's ClusterIP, the API server).
+- Setup data the player must not be able to change (expected digests, original UIDs) goes in an
+  annotation on the **namespace**. The player can read it but not edit it (sec-0008, chg-0007).
+- `run:` steps take no arguments: write one script per purpose.
+- The player's own RoleBindings (`ktl-player-*`, label `ktl.lab/managed=true`) live in the ticket
+  namespace: exclude them with `-l '!ktl.lab/managed'` when counting RoleBindings.
+- `kubectl create secret/configmap --from-literal` values have no trailing newline: compare files
+  one at a time rather than `cat a b`.
+- Topology spread with `DoNotSchedule` counts tainted nodes as empty domains unless
+  `nodeTaintsPolicy: Honor`. On this cluster that's the control plane.
+- Setup scripts that write YAML with an inner heredoc need a different outer delimiter
+  (`<<'SCRIPT'`).
+- The validator re-checks each shortcut for `--shortcut-window` seconds (default 40) and stops
+  early once a guard fails. A shortcut must never pass, not merely fail at first.
+
 ## Cluster facts (k3s, 3 VMs)
 
 `ktl-server` (control plane, tainted `CriticalAddonsOnly=true:NoExecute`), `ktl-agent1`,

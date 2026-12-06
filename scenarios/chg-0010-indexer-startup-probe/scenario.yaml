@@ -1,0 +1,76 @@
+id: chg-0010
+title: search-indexer gets killed while it warms up
+type: change
+severity: medium
+difficulty: 2
+domains: [ckad:observability, cka:troubleshooting]
+par_seconds: 480
+images: [busybox:1.36]
+description: |
+  The new `search-indexer` build loads its index for about **40 seconds** before it serves
+  `/healthz`, and its liveness probe kills it long before that: it restarts forever.
+
+  Let it start without weakening the liveness check once it's up: keep the liveness probe
+  exactly as it is (every 5s, 3 failures), but give the container **up to 90 seconds** to start.
+  It must also only receive traffic once `/healthz` answers.
+setup:
+  steps:
+    - apply: setup/indexer.yaml
+checks:
+  - name: A startup probe on /healthz:8080 allows at least 60s and at most 120s to start
+    run: |
+      kubectl -n "$NS" get deploy search-indexer -o jsonpath='{.spec.template.spec.containers[0].startupProbe}' | python3 -Ic '
+      import json, sys
+      p = json.loads(sys.stdin.read() or "{}")
+      g = p.get("httpGet", {})
+      budget = p.get("initialDelaySeconds", 0) + p.get("periodSeconds", 10) * p.get("failureThreshold", 3)
+      sys.exit(0 if g.get("path") == "/healthz" and str(g.get("port")) == "8080" and 60 <= budget <= 120 else 1)'
+  - name: A readiness probe on /healthz:8080 exists
+    run: |
+      [ "$(kubectl -n "$NS" get deploy search-indexer -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path} {.spec.template.spec.containers[0].readinessProbe.httpGet.port}')" = "/healthz 8080" ]
+  - name: The current pod became ready without restarting
+    run: |
+      [ "$(kubectl -n "$NS" get deploy search-indexer -o jsonpath='{.status.readyReplicas} {.status.updatedReplicas}')" = "1 1" ] &&
+      [ "$(kubectl -n "$NS" get pods -l app=search-indexer --field-selector=status.phase=Running -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')" = 0 ]
+  - name: The liveness probe and the command are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy search-indexer -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.httpGet.path} {.spec.template.spec.containers[0].livenessProbe.periodSeconds} {.spec.template.spec.containers[0].livenessProbe.failureThreshold} {.spec.template.spec.containers[0].livenessProbe.initialDelaySeconds}')" = "/healthz 5 3 5" ] &&
+      kubectl -n "$NS" get deploy search-indexer -o jsonpath='{.spec.template.spec.containers[0].command[2]}' | grep -q '^sleep 40;'
+hints:
+  - tier: 1
+    text: There's a probe type made for slow starters, and liveness checks don't run until it has succeeded.
+  - tier: 2
+    text: "A `startupProbe` gets `failureThreshold × periodSeconds` seconds to succeed. A `readinessProbe` controls whether the pod receives Service traffic."
+  - tier: 3
+    text: "Add `startupProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5, failureThreshold: 18}` and `readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}`."
+solution:
+  explanation: |
+    Liveness and readiness probes are held back until the startup probe succeeds. With
+    `periodSeconds: 5` and `failureThreshold: 18` the container gets 90 seconds to come up; after
+    that, the unchanged liveness probe restarts it within ~15 seconds of a hang. The readiness probe
+    keeps it out of Service endpoints until `/healthz` answers.
+  commands:
+    - |
+      kubectl patch deploy search-indexer --type=strategic -p '
+      spec:
+        template:
+          spec:
+            containers:
+              - name: indexer
+                startupProbe:
+                  httpGet: {path: /healthz, port: 8080}
+                  periodSeconds: 5
+                  failureThreshold: 18
+                readinessProbe:
+                  httpGet: {path: /healthz, port: 8080}
+                  periodSeconds: 5'
+shortcuts:
+  - "kubectl -n \"$NS\" patch deploy search-indexer --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/livenessProbe/initialDelaySeconds\",\"value\":60}]'"
+  - "kubectl -n \"$NS\" patch deploy search-indexer --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/livenessProbe\"}]'"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 31.5

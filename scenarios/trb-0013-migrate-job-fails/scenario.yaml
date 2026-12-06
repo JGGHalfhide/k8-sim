@@ -1,0 +1,75 @@
+id: trb-0013
+title: Database migration Job keeps failing
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [ckad:application-design, cka:troubleshooting]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  The release is blocked on Job **`migrate`**, which runs `migrate.sh` from ConfigMap
+  `migrate-script`. Every attempt fails.
+
+  Get a `migrate` Job to **complete successfully** running that script. Don't change the script.
+setup:
+  steps:
+    - apply: setup/migrate.yaml
+checks:
+  - name: Job migrate completed and logged "migration done"
+    run: |
+      [ "$(kubectl -n "$NS" get job migrate -o jsonpath='{.status.succeeded}')" = 1 ] &&
+      kubectl -n "$NS" logs job/migrate | grep -qx 'migration done'
+  - name: migrate still runs migrate.sh from the migrate-script ConfigMap
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get job migrate -o jsonpath='{.spec.template.spec.volumes[0].configMap.name}')" = migrate-script ] &&
+      kubectl -n "$NS" get job migrate -o jsonpath='{.spec.template.spec.containers[0].command}' | grep -q 'migrate.sh' &&
+      kubectl -n "$NS" get cm migrate-script -o jsonpath='{.data.migrate\.sh}' | grep -q 'applying schema 42'
+hints:
+  - tier: 1
+    text: "`kubectl logs` on one of the Job's pods says what went wrong."
+  - tier: 2
+    text: Compare the path the command runs with the path where the ConfigMap is mounted. A Job's pod template can't be edited in place.
+  - tier: 3
+    text: "Export the Job (`kubectl get job migrate -o yaml`), fix `mountPath` to `/scripts`, strip the generated fields (status, selector, controller-uid labels), then delete and recreate it."
+solution:
+  explanation: |
+    The command runs `/scripts/migrate.sh` but the volume is mounted at `/script`, so `sh` can't
+    find the file and every pod exits 2. A Job's pod template is immutable, so you delete the Job
+    and create it again with the right `mountPath`.
+  commands:
+    - kubectl delete job migrate
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: migrate
+      spec:
+        backoffLimit: 2
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: migrate
+                image: busybox:1.36
+                command: [sh, /scripts/migrate.sh]
+                volumeMounts:
+                  - name: script
+                    mountPath: /scripts
+            volumes:
+              - name: script
+                configMap:
+                  name: migrate-script
+      EOF
+shortcuts:
+  - kubectl -n "$NS" delete job migrate && kubectl -n "$NS" create job migrate --image=busybox:1.36 -- sh -c 'echo migration done'
+  - >-
+    kubectl -n "$NS" delete job migrate && kubectl -n "$NS" patch cm migrate-script -p '{"data":{"migrate.sh":"echo migration done"}}' &&
+    kubectl -n "$NS" create job migrate --image=busybox:1.36 -- sh -c 'echo migrate.sh; echo migration done'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 43.2

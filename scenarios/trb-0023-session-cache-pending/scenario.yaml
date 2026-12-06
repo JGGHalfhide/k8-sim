@@ -1,0 +1,49 @@
+id: trb-0023
+title: session-cache pods stuck in Pending
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [cka:workloads-scheduling, cka:troubleshooting]
+par_seconds: 300
+images: [nginx:1.27]
+description: |
+  `session-cache` must run on node **`ktl-agent2`**, the one with the fast local disk. After
+  today's change both pods are stuck in **Pending**.
+
+  Get both replicas running, still pinned to `ktl-agent2`.
+setup:
+  steps:
+    - apply: setup/cache.yaml
+checks:
+  - name: 2 session-cache pods are ready on ktl-agent2
+    run: |
+      kubectl -n "$NS" rollout status deploy/session-cache --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get pods -l app=session-cache --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.nodeName}')" = "ktl-agent2 ktl-agent2" ]
+  - name: session-cache is still required to run on ktl-agent2
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy session-cache -o jsonpath='{.spec.template.spec.nodeSelector}{.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution}' | grep -q ktl-agent2
+hints:
+  - tier: 1
+    text: "`kubectl describe pod` on a Pending pod shows the scheduler's reason."
+  - tier: 2
+    text: "Compare the node selector with the real label values: `kubectl get nodes -L kubernetes.io/hostname`."
+  - tier: 3
+    text: "The selector says `ktl-agent-2`; the node is `ktl-agent2`. `kubectl patch deploy session-cache -p '{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"ktl-agent2\"}}}}}'`"
+solution:
+  explanation: |
+    The scheduler reported "0/3 nodes are available: … didn't match Pod's node affinity/selector":
+    the `nodeSelector` asked for hostname `ktl-agent-2`, which no node has. Fixing the value
+    pins the pods to the intended node. Removing the selector would also schedule them, but on any
+    node.
+  commands:
+    - "kubectl patch deploy session-cache -p '{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"ktl-agent2\"}}}}}'"
+shortcuts:
+  - "kubectl -n \"$NS\" patch deploy session-cache --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/nodeSelector\"}]'"
+  - "kubectl -n \"$NS\" patch deploy session-cache -p '{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"ktl-agent1\"}}}}}'"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 77.3

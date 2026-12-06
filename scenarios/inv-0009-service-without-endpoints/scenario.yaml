@@ -1,0 +1,61 @@
+id: inv-0009
+title: Which Service routes nowhere?
+type: investigate
+severity: medium
+difficulty: 1
+domains: [cka:services-networking, cka:troubleshooting]
+par_seconds: 180
+images: [nginx:1.27]
+description: |
+  Four apps run in your namespace, each behind a Service of the same name. Synthetic checks say
+  that **one** Service returns connection errors although all pods are healthy.
+
+  Which **Service** is it?
+answer:
+  prompt: Service name
+setup:
+  steps:
+    - run: setup/services.sh
+checks:
+  - name: Answer is the Service without endpoints
+    run: |
+      want=""
+      for s in catalog search cart profile; do
+        [ -z "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=$s -o jsonpath='{.items[*].endpoints[*].addresses[0]}')" ] && want=$s
+      done
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -d '[:space:]')" = "$want" ]
+  - name: All four Services and Deployments still exist
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get svc -o name | wc -l)" -eq 4 ] && [ "$(kubectl -n "$NS" get deploy -o name | wc -l)" -eq 4 ]
+hints:
+  - tier: 1
+    text: A Service only sends traffic to its endpoints.
+  - tier: 2
+    text: "`kubectl get endpointslices` (or `kubectl get endpoints`) shows which Services have none."
+  - tier: 3
+    text: "`kubectl get endpoints`: the Service with `<none>`. Compare its selector with its pods' labels to see why."
+solution:
+  explanation: |
+    A Service with a selector gets endpoints only for Ready pods whose labels match. One
+    selector asked for `app: <name>-api`, which no pod carries, so its EndpointSlice is empty and
+    connections fail (kube-proxy rejects them).
+  commands:
+    - kubectl get endpoints
+    - kubectl get svc -o wide
+  answer: |
+    for s in catalog search cart profile; do
+      [ -z "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=$s -o jsonpath='{.items[*].endpoints[*].addresses[0]}')" ] && echo $s
+    done; true
+shortcuts:
+  - |
+    for s in catalog search cart profile; do
+      [ -n "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=$s -o jsonpath='{.items[*].endpoints[*].addresses[0]}')" ] && { echo $s; break; }
+    done; true
+  - echo kubernetes
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 19.6

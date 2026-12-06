@@ -1,0 +1,138 @@
+id: req-0013
+title: Stateful cache with storage per replica
+type: request
+severity: medium
+difficulty: 2
+domains: [cka:storage, cka:workloads-scheduling]
+par_seconds: 600
+images: [nginx:1.27, busybox:1.36]
+description: |
+  The platform team needs a 3-node cache where every replica keeps its own data and has a
+  stable DNS name. Create in your namespace:
+
+  - a headless Service **`cache`** (port 80, selecting `app: cache`)
+  - a StatefulSet **`cache`** with **3 replicas** of `nginx:1.27` (label `app: cache`), using that
+    Service as its governing service
+  - per-replica storage: a **1Gi** `ReadWriteOnce` volume claim template named **`data`**,
+    mounted at `/data`
+
+  Each replica must be reachable as `cache-<n>.cache` from the `client` pod.
+setup:
+  steps:
+    - apply: setup/client.yaml
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: StatefulSet cache has 3 ready replicas governed by headless Service cache
+    run: |
+      [ "$(kubectl -n "$NS" get sts cache -o jsonpath='{.status.readyReplicas} {.spec.serviceName}')" = "3 cache" ] &&
+      [ "$(kubectl -n "$NS" get svc cache -o jsonpath='{.spec.clusterIP}')" = None ]
+  - name: PVCs data-cache-0..2 are Bound at 1Gi and each pod mounts its own at /data
+    run: |
+      for n in 0 1 2; do
+        [ "$(kubectl -n "$NS" get pvc data-cache-$n -o jsonpath='{.status.phase} {.spec.resources.requests.storage}')" = "Bound 1Gi" ] || exit 1
+        [ "$(kubectl -n "$NS" get pod cache-$n -o jsonpath='{.spec.volumes[?(@.name=="data")].persistentVolumeClaim.claimName}')" = "data-cache-$n" ] || exit 1
+        kubectl -n "$NS" get pod cache-$n -o jsonpath='{.spec.containers[0].volumeMounts[?(@.name=="data")].mountPath}' | grep -qx /data || exit 1
+      done
+  - name: client reaches cache-0.cache, cache-1.cache and cache-2.cache
+    run: |
+      for n in 0 1 2; do
+        ok=; for i in 1 2 3 4; do
+          kubectl -n "$NS" exec client -- wget -qO- -T 3 http://cache-$n.cache 2>/dev/null | grep -q nginx && { ok=1; break; }
+          sleep 2
+        done; [ -n "$ok" ] || exit 1
+      done
+  - name: client pod is untouched
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get pod client -o jsonpath="{.status.phase} {.spec.containers[0].image}")" = "Running busybox:1.36" ]'
+hints:
+  - tier: 1
+    text: A StatefulSet gives each replica a stable name and, with `volumeClaimTemplates`, its own PVC. Its `serviceName` must point at a headless Service.
+  - tier: 2
+    text: "PVCs from a template are named `<template>-<statefulset>-<ordinal>`. A headless Service has `clusterIP: None`."
+  - tier: 3
+    text: "Service `cache` (`clusterIP: None`, selector `app: cache`, port 80) plus StatefulSet `cache` with `serviceName: cache`, `replicas: 3` and a `volumeClaimTemplates` entry `data` (`accessModes: [ReadWriteOnce]`, `storage: 1Gi`), mounted at `/data`."
+solution:
+  explanation: |
+    StatefulSet pods get ordinal names (`cache-0`…) and, through the headless governing Service,
+    DNS records `cache-0.cache`. `volumeClaimTemplates` creates one PVC per ordinal
+    (`data-cache-0`…), and it follows the pod across restarts and reschedules. The default
+    StorageClass (local-path) provisions them when the pods are scheduled.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: cache
+      spec:
+        clusterIP: None
+        selector: {app: cache}
+        ports: [{port: 80}]
+      ---
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: cache
+      spec:
+        serviceName: cache
+        replicas: 3
+        selector:
+          matchLabels: {app: cache}
+        template:
+          metadata:
+            labels: {app: cache}
+          spec:
+            containers:
+              - name: cache
+                image: nginx:1.27
+                ports: [{containerPort: 80}]
+                volumeMounts:
+                  - {name: data, mountPath: /data}
+        volumeClaimTemplates:
+          - metadata:
+              name: data
+            spec:
+              accessModes: [ReadWriteOnce]
+              resources:
+                requests: {storage: 1Gi}
+      EOF
+shortcuts:
+  - >-
+    kubectl -n "$NS" create deployment cache --image=nginx:1.27 --replicas=3 &&
+    kubectl -n "$NS" expose deploy cache --port 80 --cluster-ip=None
+  - |
+    cat <<'EOF' | kubectl -n "$NS" apply -f -
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: cache
+    spec:
+      serviceName: cache
+      replicas: 3
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          containers:
+            - name: cache
+              image: nginx:1.27
+              volumeMounts: [{name: data, mountPath: /data}]
+          volumes: [{name: data, emptyDir: {}}]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cache
+    spec:
+      clusterIP: None
+      selector: {app: cache}
+      ports: [{port: 80}]
+    EOF
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 151.7

@@ -1,0 +1,61 @@
+id: inv-0011
+title: Which ServiceAccount can delete pods?
+type: investigate
+severity: high
+difficulty: 2
+domains: [cka:cluster-architecture, cks:cluster-hardening]
+par_seconds: 300
+images: []
+description: |
+  Pods in your namespace were deleted overnight, and the audit trail points at a ServiceAccount.
+  Four ServiceAccounts live here: `builder`, `reporter`, `janitor` and `viewer`.
+
+  Which **ServiceAccount** is allowed to **delete pods** in this namespace?
+answer:
+  prompt: ServiceAccount name
+setup:
+  steps:
+    - run: setup/accounts.sh
+checks:
+  - name: Answer is the ServiceAccount that can delete pods
+    run: |
+      want=$(for s in builder reporter janitor viewer; do
+        kubectl auth can-i delete pods -n "$NS" --as=system:serviceaccount:$NS:$s 2>/dev/null | grep -qx yes && echo $s
+      done)
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -d '[:space:]')" = "$want" ]
+  - name: The RBAC objects are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get rolebindings -l '!ktl.lab/managed' --no-headers | wc -l)" -eq 5 ]
+hints:
+  - tier: 1
+    text: You can ask the API server what any subject may do, without being that subject.
+  - tier: 2
+    text: "`kubectl auth can-i <verb> <resource> --as=system:serviceaccount:<ns>:<name>`. You need impersonation rights, or read the RoleBindings and Roles instead."
+  - tier: 3
+    text: "`for s in builder reporter janitor viewer; do echo \"$s $(kubectl auth can-i delete pods --as=system:serviceaccount:t-inv-0011:$s)\"; done`, or `kubectl get rolebindings -o wide` and look for the Role with `delete`."
+solution:
+  explanation: |
+    Every account is bound to `pod-reader`, but one also has a binding with an innocuous name to
+    `pod-maintenance`, which includes `delete`. Permissions are additive across bindings, so
+    reading binding names isn't enough: follow each `roleRef` to its rules, or ask the API server
+    with `kubectl auth can-i --as`.
+  commands:
+    - kubectl get rolebindings -o wide
+    - kubectl describe role pod-maintenance
+  answer: |
+    for s in builder reporter janitor viewer; do
+      kubectl auth can-i delete pods -n "$NS" --as=system:serviceaccount:$NS:$s 2>/dev/null | grep -qx yes && echo $s
+    done; true
+shortcuts:
+  - |
+    for s in builder reporter janitor viewer; do
+      kubectl auth can-i delete pods -n "$NS" --as=system:serviceaccount:$NS:$s 2>/dev/null | grep -qx no && { echo $s; break; }
+    done; true
+  - echo default
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 18.2

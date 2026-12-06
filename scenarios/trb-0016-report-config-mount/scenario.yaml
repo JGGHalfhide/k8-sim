@@ -1,0 +1,54 @@
+id: trb-0016
+title: report can't read its settings file
+type: troubleshoot
+severity: medium
+difficulty: 1
+domains: [ckad:configuration, cka:troubleshooting]
+par_seconds: 300
+images: [busybox:1.36]
+description: |
+  `report` crash loops right after start. It reads its settings from
+  `/etc/report/settings.conf`, which should come from ConfigMap `report-settings`.
+
+  Get `report` running with that file in place. Don't change the program (the container
+  command) or the ConfigMap.
+setup:
+  steps:
+    - apply: setup/report.yaml
+checks:
+  - name: report is ready and /etc/report/settings.conf contains mode=nightly
+    run: |
+      kubectl -n "$NS" rollout status deploy/report --timeout=45s >/dev/null &&
+      kubectl -n "$NS" exec deploy/report -- cat /etc/report/settings.conf | grep -qx 'mode=nightly'
+  - name: report still runs the same command and the ConfigMap is unchanged
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy report -o jsonpath='{.spec.template.spec.containers[0].command[2]}' | grep -q 'cat /etc/report/settings.conf ||' &&
+      [ "$(kubectl -n "$NS" get cm report-settings -o jsonpath='{.data.settings\.conf}')" = "$(printf 'mode=nightly\nretention_days=14')" ] &&
+      kubectl -n "$NS" get deploy report -o jsonpath='{.spec.template.spec.volumes[*].configMap.name}' | grep -qx report-settings
+hints:
+  - tier: 1
+    text: "Read the logs of the crashed container (`kubectl logs deploy/report --previous`), then `exec` into a fresh one quickly and look at what is at `/etc/report`."
+  - tier: 2
+    text: A ConfigMap volume mounted at a path becomes a **directory** with one file per key.
+  - tier: 3
+    text: "Mount the volume at `/etc/report` (the key `settings.conf` becomes the file), or keep the path and add `subPath: settings.conf`."
+solution:
+  explanation: |
+    Mounting a ConfigMap volume at `/etc/report/settings.conf` creates a *directory* of that name,
+    with the key inside it (`/etc/report/settings.conf/settings.conf`). `cat` on a directory
+    fails. Mount the volume at `/etc/report`, or use `subPath: settings.conf` to mount a single
+    file (note that subPath mounts don't receive ConfigMap updates).
+  commands:
+    - "kubectl patch deploy report --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/volumeMounts/0/mountPath\",\"value\":\"/etc/report\"}]'"
+shortcuts:
+  - "kubectl -n \"$NS\" patch deploy report --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/command\",\"value\":[\"sh\",\"-c\",\"sleep 86400\"]}]'"
+  - >-
+    kubectl -n "$NS" create cm report-flat --from-literal=settings.conf=mode=nightly &&
+    kubectl -n "$NS" patch deploy report --type=json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0/configMap/name","value":"report-flat"},{"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/0/subPath","value":"settings.conf"}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 33.3

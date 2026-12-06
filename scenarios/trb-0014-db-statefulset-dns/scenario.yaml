@@ -1,0 +1,70 @@
+id: trb-0014
+title: db-0.db-headless does not resolve
+type: troubleshoot
+severity: high
+difficulty: 2
+domains: [cka:services-networking, ckad:application-design]
+par_seconds: 420
+images: [nginx:1.27, busybox:1.36]
+description: |
+  The replication tool connects to each `db` replica by name: `db-0.db-headless` and
+  `db-1.db-headless`. From the `client` pod neither name resolves, although both `db` pods are
+  Running.
+
+  Make both names resolve and serve. Other apps use the existing `db` Service: keep it as it is.
+setup:
+  steps:
+    - apply: setup/db.yaml
+    - wait: statefulset/db --for=jsonpath={.status.readyReplicas}=2
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: client reaches http://db-0.db-headless and http://db-1.db-headless
+    run: |
+      for i in 1 2 3 4 5 6; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 http://db-0.db-headless 2>/dev/null | grep -q nginx &&
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 http://db-1.db-headless 2>/dev/null | grep -q nginx && exit 0
+        sleep 3
+      done; exit 1
+  - name: Service db is still a ClusterIP Service for app=db, and StatefulSet db has 2 ready replicas
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get svc db -o jsonpath='{.spec.type} {.spec.selector.app}')" = "ClusterIP db" ] &&
+      [ "$(kubectl -n "$NS" get svc db -o jsonpath='{.spec.clusterIP}')" != None ] &&
+      [ "$(kubectl -n "$NS" get sts db -o jsonpath='{.status.readyReplicas}')" = 2 ]
+hints:
+  - tier: 1
+    text: Per-pod DNS names like `db-0.<something>` come from a StatefulSet's `serviceName`. What does that name point at?
+  - tier: 2
+    text: "The StatefulSet's governing Service must exist and be **headless** (`clusterIP: None`) for pod records to be created."
+  - tier: 3
+    text: "Create Service `db-headless` with `clusterIP: None`, selector `app: db`, port 80."
+solution:
+  explanation: |
+    A StatefulSet gets stable per-pod DNS records (`<pod>.<serviceName>`) only when its
+    `serviceName` refers to an existing headless Service. `db-headless` didn't exist. Creating it
+    (`clusterIP: None`) makes CoreDNS publish `db-0.db-headless` and `db-1.db-headless`. The
+    regular `db` Service keeps load-balancing for other clients.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: db-headless
+      spec:
+        clusterIP: None
+        selector: {app: db}
+        ports: [{port: 80, targetPort: 80}]
+      EOF
+shortcuts:
+  - kubectl -n "$NS" expose sts db --name db-headless --port 80
+  - >-
+    kubectl -n "$NS" delete svc db && kubectl -n "$NS" create service clusterip db --clusterip=None --tcp=80:80 &&
+    kubectl -n "$NS" create service clusterip db-headless --clusterip=None --tcp=80:80 &&
+    kubectl -n "$NS" set selector svc db-headless app=db
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 100.2

@@ -1,0 +1,53 @@
+id: trb-0017
+title: cleanup CronJob hasn't succeeded in weeks
+type: troubleshoot
+severity: low
+difficulty: 1
+domains: [ckad:application-design, cka:troubleshooting]
+par_seconds: 360
+images: [busybox:1.36]
+broken_images: [busybox:1.63]
+description: |
+  CronJob **`cleanup`** is supposed to run every minute, but it has no successful run on record.
+
+  Make it run successfully **on its own schedule** (a manually triggered Job doesn't count). Keep
+  the schedule and the command as they are.
+setup:
+  steps:
+    - apply: setup/cleanup.yaml
+checks:
+  - name: cleanup is active and has a successful scheduled run
+    timeout_seconds: 20
+    run: |
+      [ "$(kubectl -n "$NS" get cronjob cleanup -o jsonpath='{.spec.suspend}')" != true ] &&
+      [ -n "$(kubectl -n "$NS" get cronjob cleanup -o jsonpath='{.status.lastSuccessfulTime}')" ]
+  - name: Schedule and command are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get cronjob cleanup -o jsonpath='{.spec.schedule}')" = '*/1 * * * *' ] &&
+      kubectl -n "$NS" get cronjob cleanup -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].command[2]}' | grep -q 'expired sessions'
+hints:
+  - tier: 1
+    text: "`kubectl get cronjob cleanup` shows whether it is even allowed to run. Then look at what its Jobs' pods do."
+  - tier: 2
+    text: Two things stop it. One is a field on the CronJob spec; the other shows up as a pod status once it does run.
+  - tier: 3
+    text: "Set `spec.suspend: false` and fix the image tag to `busybox:1.36`. The next run within a minute should succeed."
+solution:
+  explanation: |
+    The CronJob was `suspend: true`, so the controller created no Jobs at all. Once resumed, its
+    Jobs fail with ImagePullBackOff because `busybox:1.63` doesn't exist (a transposed
+    `1.36`). Resume it and fix the tag. `status.lastSuccessfulTime` is set after the next
+    scheduled Job succeeds.
+  commands:
+    - kubectl patch cronjob cleanup -p '{"spec":{"suspend":false}}'
+    - "kubectl patch cronjob cleanup --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/jobTemplate/spec/template/spec/containers/0/image\",\"value\":\"busybox:1.36\"}]'"
+shortcuts:
+  - kubectl -n "$NS" patch cronjob cleanup -p '{"spec":{"suspend":false}}'
+  - kubectl -n "$NS" create job cleanup-manual --image=busybox:1.36 -- sh -c 'echo removed expired sessions'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 124.0

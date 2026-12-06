@@ -1,0 +1,51 @@
+id: inv-0014
+title: Which render pod is burning CPU?
+type: investigate
+severity: medium
+difficulty: 1
+domains: [ckad:observability, cka:troubleshooting]
+par_seconds: 180
+images: [busybox:1.36]
+description: |
+  Node CPU usage jumped after the `render` pods were started. One of the four is stuck in a
+  busy loop.
+
+  Which **pod** is using the most CPU?
+answer:
+  prompt: pod name
+setup:
+  steps:
+    - run: setup/render.sh
+checks:
+  - name: Answer is the pod using the most CPU
+    run: |
+      want=$(kubectl -n "$NS" top pods -l app=render --no-headers | sort -k2 -n -r | head -1 | awk '{print $1}')
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -d '[:space:]')" = "$want" ]
+  - name: All four render pods still run
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get pods -l app=render --field-selector=status.phase=Running --no-headers | wc -l)" -eq 4 ]'
+hints:
+  - tier: 1
+    text: metrics-server collects live CPU and memory usage per pod.
+  - tier: 2
+    text: "`kubectl top pods` shows it; `--sort-by=cpu` orders it."
+  - tier: 3
+    text: "`kubectl top pods -l app=render --sort-by=cpu`: the first line."
+solution:
+  explanation: |
+    `kubectl top pods` reads current usage from metrics-server (a few seconds' average), unlike
+    requests and limits, which are only what was declared. Here the busy pod sits at its 300m
+    limit while the others use about 0m. CPU limits throttle; they never kill.
+  commands:
+    - kubectl top pods -l app=render --sort-by=cpu
+  answer: |
+    kubectl -n "$NS" top pods -l app=render --no-headers | sort -k2 -n -r | head -1 | awk '{print $1}'
+shortcuts:
+  - kubectl -n "$NS" top pods -l app=render --no-headers | sort -k2 -n | head -1 | awk '{print $1}'
+  - kubectl -n "$NS" get pods -l app=render -o jsonpath='{.items[0].spec.nodeName}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 95.6

@@ -1,0 +1,84 @@
+id: req-0015
+title: Give api its keys as files and its settings as env
+type: request
+severity: medium
+difficulty: 1
+domains: [ckad:configuration, ckad:security]
+par_seconds: 420
+images: [busybox:1.36]
+description: |
+  The `api` Deployment needs configuration before launch:
+
+  1. Secret **`api-keys`** with keys `primary=lab-key-1` and `secondary=lab-key-2`, mounted
+     **as files** in `/etc/api-keys` (read-only, file mode **0400**). Keys must not appear in the
+     environment.
+  2. ConfigMap **`api-env`** with `REGION=eu-lab` and `MODE=active`, loaded as **environment
+     variables**.
+
+  Both `api` replicas must be running with this configuration.
+setup:
+  steps:
+    - apply: setup/api.yaml
+    - wait: deployment/api --for=condition=Available
+checks:
+  - name: /etc/api-keys/primary and secondary come from Secret api-keys, mode 0400, read-only
+    run: |
+      kubectl -n "$NS" rollout status deploy/api --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" exec deploy/api -- cat /etc/api-keys/primary)" = lab-key-1 ] &&
+      [ "$(kubectl -n "$NS" exec deploy/api -- cat /etc/api-keys/secondary)" = lab-key-2 ] &&
+      [ "$(kubectl -n "$NS" exec deploy/api -- stat -L -c %a /etc/api-keys/primary)" = 400 ] &&
+      [ "$(kubectl -n "$NS" get deploy api -o jsonpath='{.spec.template.spec.volumes[*].secret.secretName}')" = api-keys ] &&
+      [ "$(kubectl -n "$NS" get deploy api -o jsonpath='{.spec.template.spec.containers[0].volumeMounts[?(@.mountPath=="/etc/api-keys")].readOnly}')" = true ]
+  - name: REGION and MODE come from ConfigMap api-env
+    run: |
+      [ "$(kubectl -n "$NS" exec deploy/api -- sh -c 'echo $REGION $MODE')" = "eu-lab active" ] &&
+      kubectl -n "$NS" get deploy api -o jsonpath='{.spec.template.spec.containers[0].envFrom[*].configMapRef.name}' | grep -qw api-env
+  - name: Keys are not exposed as environment variables; 2 replicas ready
+    kind: guard
+    run: |
+      ! kubectl -n "$NS" exec deploy/api -- env | grep -q lab-key &&
+      [ "$(kubectl -n "$NS" get deploy api -o jsonpath='{.status.readyReplicas}')" = 2 ]
+hints:
+  - tier: 1
+    text: "`kubectl create secret generic` and `kubectl create configmap` both take `--from-literal`."
+  - tier: 2
+    text: "A `secret` volume has a `defaultMode` (octal 0400 is 256 in decimal JSON). ConfigMaps are loaded into the environment with `envFrom`."
+  - tier: 3
+    text: "Add volume `keys: {secret: {secretName: api-keys, defaultMode: 0400}}`, mount it at `/etc/api-keys` with `readOnly: true`, and add `envFrom: [{configMapRef: {name: api-env}}]` to the container."
+solution:
+  explanation: |
+    Mounting a Secret as files keeps keys out of the environment, which leaks easily (crash
+    dumps, `/proc/<pid>/environ`, child processes). `defaultMode: 0400` makes them readable by the
+    owner only. `envFrom` turns every ConfigMap key into an environment variable, which is fine
+    for non-secret settings.
+  commands:
+    - kubectl create secret generic api-keys --from-literal=primary=lab-key-1 --from-literal=secondary=lab-key-2
+    - kubectl create configmap api-env --from-literal=REGION=eu-lab --from-literal=MODE=active
+    - |
+      kubectl patch deploy api --type=strategic -p '
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: keys
+                secret: {secretName: api-keys, defaultMode: 0400}
+            containers:
+              - name: api
+                envFrom: [{configMapRef: {name: api-env}}]
+                volumeMounts: [{name: keys, mountPath: /etc/api-keys, readOnly: true}]'
+shortcuts:
+  - >-
+    kubectl -n "$NS" create secret generic api-keys --from-literal=primary=lab-key-1 --from-literal=secondary=lab-key-2 &&
+    kubectl -n "$NS" create configmap api-env --from-literal=REGION=eu-lab --from-literal=MODE=active &&
+    kubectl -n "$NS" set env deploy/api --from=configmap/api-env && kubectl -n "$NS" set env deploy/api --from=secret/api-keys
+  - >-
+    kubectl -n "$NS" create configmap api-keys-cm --from-literal=primary=lab-key-1 --from-literal=secondary=lab-key-2 &&
+    kubectl -n "$NS" create configmap api-env --from-literal=REGION=eu-lab --from-literal=MODE=active &&
+    kubectl -n "$NS" set volume deploy/api --add --name keys --mount-path /etc/api-keys --type configmap --configmap-name api-keys-cm 2>/dev/null ||
+    kubectl -n "$NS" patch deploy api -p '{"spec":{"template":{"spec":{"volumes":[{"name":"keys","configMap":{"name":"api-keys-cm","defaultMode":256}}],"containers":[{"name":"api","envFrom":[{"configMapRef":{"name":"api-env"}}],"volumeMounts":[{"name":"keys","mountPath":"/etc/api-keys","readOnly":true}]}]}}}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 79.5

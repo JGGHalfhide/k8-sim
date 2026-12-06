@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inventory-sync
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-sync
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: inventory-sync}
+  template:
+    metadata:
+      labels: {app: inventory-sync}
+    spec:
+      serviceAccountName: inventory-sync
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: sync
+          image: curlimages/curl:8.11.1
+          command:
+            - sh
+            - -c
+            - |
+              sa=/var/run/secrets/kubernetes.io/serviceaccount
+              while true; do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --cacert $sa/ca.crt \
+                  -H "Authorization: Bearer $(cat $sa/token)" \
+                  "https://kubernetes.default.svc/api/v1/namespaces/$(cat $sa/namespace)/pods")
+                if [ "$code" = 200 ]; then touch /tmp/synced; echo "sync ok"
+                else rm -f /tmp/synced; echo "listing pods failed: HTTP $code"; fi
+                sleep 5
+              done
+          readinessProbe:
+            exec: {command: [test, -f, /tmp/synced]}
+            periodSeconds: 5

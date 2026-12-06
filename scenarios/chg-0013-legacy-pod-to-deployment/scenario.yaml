@@ -1,0 +1,60 @@
+id: chg-0013
+title: Put legacy-report under a Deployment
+type: change
+severity: medium
+difficulty: 1
+domains: [ckad:deployment, cka:workloads-scheduling]
+par_seconds: 360
+images: [nginx:1.27, busybox:1.36]
+description: |
+  `legacy-report` runs as a **bare Pod**: when its node goes down nothing recreates it.
+
+  Replace it with Deployment **`legacy-report`** running **2 replicas** of the same container
+  (same image, port and resources). The existing `legacy-report` Service must keep working
+  unchanged and route only to the Deployment's pods; the bare Pod must be gone.
+setup:
+  steps:
+    - apply: setup/legacy.yaml
+    - wait: pod/legacy-report --for=condition=Ready
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: Deployment legacy-report has 2 ready replicas with the original container settings
+    run: |
+      [ "$(kubectl -n "$NS" get deploy legacy-report -o jsonpath='{.status.readyReplicas} {.spec.template.spec.containers[0].image} {.spec.template.spec.containers[0].resources.requests.cpu} {.spec.template.spec.containers[0].resources.requests.memory} {.spec.template.spec.containers[0].resources.limits.memory}')" = "2 nginx:1.27 20m 32Mi 128Mi" ]
+  - name: Service legacy-report has exactly 2 endpoints, all owned by the Deployment
+    run: |
+      [ "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=legacy-report -o jsonpath='{.items[*].endpoints[*].addresses[0]}' | wc -w)" -eq 2 ] &&
+      [ "$(kubectl -n "$NS" get pods -l app=legacy-report -o jsonpath='{range .items[*]}{.metadata.ownerReferences[0].kind}{"\n"}{end}' | sort -u)" = ReplicaSet ] &&
+      kubectl -n "$NS" exec client -- wget -qO- -T 3 http://legacy-report | grep -q nginx
+  - name: Service legacy-report is unchanged
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get svc legacy-report -o jsonpath="{.spec.selector} {.spec.ports[0].port}")" = "{\"app\":\"legacy-report\"} 80" ]'
+hints:
+  - tier: 1
+    text: "Start from the running pod's own spec: `kubectl get pod legacy-report -o yaml`."
+  - tier: 2
+    text: The Deployment's pod template needs the `app=legacy-report` label so the Service still selects it. Remove the bare Pod once the new pods are ready.
+  - tier: 3
+    text: "`kubectl create deployment legacy-report --image=nginx:1.27 --replicas=2 --port=80`, then `kubectl set resources deploy/legacy-report --requests=cpu=20m,memory=32Mi --limits=memory=128Mi`, then `kubectl delete pod legacy-report`."
+solution:
+  explanation: |
+    A Deployment keeps the desired number of pods running and replaces them after node failures
+    or deletions; a bare Pod is never recreated. `kubectl create deployment` labels its pods
+    `app=<name>`, which matches the existing Service selector, so traffic shifts to the new pods.
+    Deleting the bare Pod leaves only Deployment-owned endpoints.
+  commands:
+    - kubectl create deployment legacy-report --image=nginx:1.27 --replicas=2 --port=80
+    - kubectl set resources deploy/legacy-report --requests=cpu=20m,memory=32Mi --limits=memory=128Mi
+    - kubectl rollout status deploy/legacy-report --timeout=90s
+    - kubectl delete pod legacy-report
+shortcuts:
+  - >-
+    kubectl -n "$NS" create deployment legacy-report --image=nginx:1.27 --replicas=2 --port=80 &&
+    kubectl -n "$NS" set resources deploy/legacy-report --requests=cpu=20m,memory=32Mi --limits=memory=128Mi
+  - kubectl -n "$NS" create deployment legacy-report --image=nginx:1.27 --replicas=2 && kubectl -n "$NS" delete pod legacy-report
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 121.1

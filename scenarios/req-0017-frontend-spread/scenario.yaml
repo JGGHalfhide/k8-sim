@@ -1,0 +1,67 @@
+id: req-0017
+title: Spread frontend evenly across nodes
+type: request
+severity: high
+difficulty: 3
+domains: [cka:workloads-scheduling, ckad:application-design]
+par_seconds: 600
+images: [nginx:1.27]
+description: |
+  All 4 `frontend` replicas tend to land on the same node, so one node failure takes the site
+  down. Change the Deployment so its pods are **spread evenly across nodes**: no node may run
+  more than one `frontend` pod more than any other, and the scheduler must **refuse** to place a
+  pod rather than break that rule.
+
+  Keep 4 replicas.
+setup:
+  steps:
+    - apply: setup/frontend.yaml
+    - wait: deployment/frontend --for=condition=Available
+checks:
+  - name: frontend has a hard topology spread constraint across hostnames (maxSkew 1)
+    run: |
+      kubectl -n "$NS" get deploy frontend -o jsonpath='{range .spec.template.spec.topologySpreadConstraints[*]}{.topologyKey} {.maxSkew} {.whenUnsatisfiable} {.labelSelector.matchLabels.app}{"\n"}{end}' |
+        grep -qx 'kubernetes.io/hostname 1 DoNotSchedule frontend'
+  - name: 4 ready frontend pods, 2 on each agent
+    run: |
+      kubectl -n "$NS" rollout status deploy/frontend --timeout=60s >/dev/null &&
+      [ "$(kubectl -n "$NS" get pods -l app=frontend --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c | awk '{print $1}' | tr '\n' ' ')" = "2 2 " ]
+  - name: frontend still has 4 replicas of nginx:1.27
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get deploy frontend -o jsonpath="{.spec.replicas} {.spec.template.spec.containers[0].image}")" = "4 nginx:1.27" ]'
+hints:
+  - tier: 1
+    text: Look at what the pod template says about node preference, and at what the scheduler offers for spreading pods.
+  - tier: 2
+    text: "`topologySpreadConstraints` with `topologyKey: kubernetes.io/hostname` balances pods across nodes; `whenUnsatisfiable` decides between \"prefer\" and \"require\". Watch out for which nodes and which pods it counts: the control plane is tainted, and during a rollout the old ReplicaSet's pods match the selector too."
+  - tier: 3
+    text: "Add `topologySpreadConstraints: [{maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: frontend}}, matchLabelKeys: [pod-template-hash]}]`, and remove the preferred node affinity."
+solution:
+  explanation: |
+    A preferred node affinity pulled pods towards one node. A topology spread constraint with
+    `maxSkew: 1` over `kubernetes.io/hostname` keeps the per-node counts within one of each
+    other; `DoNotSchedule` makes it a hard rule (a pod stays Pending rather than skew the
+    spread). By default the constraint also counts nodes the pod can't tolerate: the tainted
+    control plane would be a domain with 0 pods, capping every agent at 1 and leaving 2 pods
+    Pending. `nodeTaintsPolicy: Honor` leaves tainted nodes out. And spreading is only enforced
+    when a pod is scheduled: during the rollout the old pods (all on one node) match
+    `app: frontend` too, so the new pods balance against them and end up 3/1 once the old ones are
+    gone. `matchLabelKeys: [pod-template-hash]` makes each revision spread on its own, giving 2/2.
+  commands:
+    - |
+      kubectl patch deploy frontend --type=json -p '[
+        {"op":"remove","path":"/spec/template/spec/affinity"},
+        {"op":"add","path":"/spec/template/spec/topologySpreadConstraints","value":[
+          {"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule",
+           "nodeTaintsPolicy":"Honor","matchLabelKeys":["pod-template-hash"],
+           "labelSelector":{"matchLabels":{"app":"frontend"}}}]}]'
+shortcuts:
+  - >-
+    kubectl -n "$NS" patch deploy frontend --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints","value":[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"ScheduleAnyway","labelSelector":{"matchLabels":{"app":"frontend"}}}]}]'
+  - kubectl -n "$NS" scale deploy frontend --replicas=2
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 87.5

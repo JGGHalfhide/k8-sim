@@ -1,0 +1,99 @@
+id: sec-0011
+title: Other tenants can reach the internal api
+type: security
+severity: high
+difficulty: 1
+domains: [cks:cluster-setup, cka:services-networking]
+par_seconds: 360
+images: [nginx:1.27, busybox:1.36]
+description: |
+  `api` is internal to your team, but pods in **other namespaces** can call it: a tenant pod
+  `outsider` in namespace `t-sec-0011-outside` just did, with
+  `wget -qO- http://api.t-sec-0011`.
+
+  Make `api` accept connections **only from pods in its own namespace**. The `insider` pod (and
+  any other pod in your namespace) must keep access.
+setup:
+  steps:
+    - apply: setup/api.yaml
+    - run: setup/outside.sh
+    - wait: deployment/api --for=condition=Available
+    - wait: pod/insider --for=condition=Ready
+cleanup:
+  - namespace/${NS}-outside
+checks:
+  - name: outsider (another namespace) can no longer reach api
+    run: |
+      ip=$(kubectl -n "$NS" get svc api -o jsonpath='{.spec.clusterIP}')
+      ! kubectl -n "$NS-outside" exec outsider -- wget -qO- -T 3 "http://$ip" >/dev/null 2>&1
+  - name: insider still gets the nginx page from http://api
+    kind: guard
+    run: |
+      for i in 1 2 3; do
+        kubectl -n "$NS" exec insider -- wget -qO- -T 3 http://api 2>/dev/null | grep -q nginx && exit 0
+        sleep 2
+      done; exit 1
+  - name: api still has 2 ready replicas behind its Service
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy api -o jsonpath='{.status.readyReplicas}')" = 2 ] &&
+      [ "$(kubectl -n "$NS" get svc api -o jsonpath='{.spec.selector.app}')" = api ]
+hints:
+  - tier: 1
+    text: Without any NetworkPolicy selecting a pod, all traffic to it is allowed, from every namespace.
+  - tier: 2
+    text: In a NetworkPolicy `from` entry, a `podSelector` on its own (no `namespaceSelector`) matches pods in the policy's own namespace only.
+  - tier: 3
+    text: "NetworkPolicy with `podSelector: {matchLabels: {app: api}}`, `policyTypes: [Ingress]`, `ingress: [{from: [{podSelector: {}}]}]`."
+solution:
+  explanation: |
+    Once a NetworkPolicy selects the api pods for Ingress, only traffic matching one of its rules
+    gets in. `from: [{podSelector: {}}]` means every pod *in this namespace*; adding a
+    `namespaceSelector` would widen it to other namespaces. Traffic from `outsider` now matches
+    nothing and is dropped.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: api-same-namespace
+      spec:
+        podSelector:
+          matchLabels: {app: api}
+        policyTypes: [Ingress]
+        ingress:
+          - from:
+              - podSelector: {}
+      EOF
+shortcuts:
+  - |
+    cat <<'EOF' | kubectl -n "$NS" apply -f -
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: deny-all
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress]
+    EOF
+  - |
+    cat <<'EOF' | kubectl -n "$NS" apply -f -
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-any
+    spec:
+      podSelector:
+        matchLabels: {app: api}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector: {}
+    EOF
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 105.1

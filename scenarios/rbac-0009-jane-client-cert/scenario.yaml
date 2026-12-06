@@ -1,0 +1,101 @@
+id: rbac-0009
+title: Issue a client certificate for jane
+type: rbac
+severity: medium
+difficulty: 3
+domains: [cka:cluster-architecture, cks:cluster-hardening]
+par_seconds: 900
+images: []
+player_access:
+  cluster:
+    - apiGroups: [certificates.k8s.io]
+      resources: [certificatesigningrequests]
+      verbs: [create]
+    - apiGroups: [certificates.k8s.io]
+      resources: [certificatesigningrequests]
+      resourceNames: ["${NS}-jane"]
+      verbs: [get, delete]
+    - apiGroups: [certificates.k8s.io]
+      resources: [certificatesigningrequests/approval]
+      resourceNames: ["${NS}-jane"]
+      verbs: [update]
+    - apiGroups: [certificates.k8s.io]
+      resources: [signers]
+      resourceNames: [kubernetes.io/kube-apiserver-client]
+      verbs: [approve]
+description: |
+  New engineer **jane** authenticates with a client certificate signed by the cluster.
+
+  1. Generate a private key and a certificate signing request for user **`jane`** (no groups).
+  2. Submit it as CertificateSigningRequest **`t-rbac-0009-jane`** for the
+     `kubernetes.io/kube-apiserver-client` signer, valid for **at most 24 hours**, and approve it.
+  3. Save the key and the issued certificate as `jane.key` and `jane.crt` in your ticket working
+     directory.
+  4. Let jane manage workloads in your namespace with the built-in **`edit`** ClusterRole
+     (RoleBinding `jane-edit`), and nothing elsewhere.
+
+  `openssl` is available on your machine.
+cleanup:
+  - certificatesigningrequest/${NS}-jane
+checks:
+  - name: CSR t-rbac-0009-jane is approved and issued for CN=jane only, lifetime <= 24h
+    run: bash checks/jane.sh csr
+  - name: jane.crt/jane.key authenticate as jane, who can list pods here but not in kube-system
+    run: bash checks/jane.sh creds
+  - name: jane gets edit in the namespace through RoleBinding jane-edit
+    run: |
+      [ "$(kubectl -n "$NS" get rolebinding jane-edit -o jsonpath='{.roleRef.name} {.subjects[0].kind}/{.subjects[0].name}')" = "edit User/jane" ] &&
+      kubectl auth can-i create deployments.apps -n "$NS" --as=jane | grep -qx yes
+  - name: jane has no access outside the namespace
+    kind: guard
+    run: |
+      kubectl auth can-i list pods -n kube-system --as=jane | grep -qx no &&
+      kubectl auth can-i list nodes --as=jane | grep -qx no
+hints:
+  - tier: 1
+    text: "The flow is: key and CSR with `openssl`, a `CertificateSigningRequest` object carrying the base64 CSR, `kubectl certificate approve`, then read `.status.certificate`."
+  - tier: 2
+    text: "The certificate's CN becomes the username and each O becomes a group. Set `signerName: kubernetes.io/kube-apiserver-client`, `usages: [client auth]` and `expirationSeconds`."
+  - tier: 3
+    text: "`openssl genrsa -out jane.key 2048; openssl req -new -key jane.key -subj /CN=jane -out jane.csr`, create the CSR object with `request: $(base64 -w0 jane.csr)`, `kubectl certificate approve t-rbac-0009-jane`, `kubectl get csr t-rbac-0009-jane -o jsonpath='{.status.certificate}' | base64 -d > jane.crt`."
+solution:
+  explanation: |
+    Kubernetes has no user objects: a client certificate signed by the cluster CA *is* the
+    identity, with CN as the username and O fields as groups. The CSR API lets the CA sign without
+    handing out its key; approval is a separate permission (`approve` on the signer). A short
+    `expirationSeconds` limits the damage if the key leaks, because client certificates can't be
+    revoked. RBAC then grants the username like any other subject.
+  commands:
+    - openssl genrsa -out jane.key 2048 2>/dev/null && openssl req -new -key jane.key -subj "/CN=jane" -out jane.csr
+    - |
+      cat <<EOF | kubectl create -f -
+      apiVersion: certificates.k8s.io/v1
+      kind: CertificateSigningRequest
+      metadata:
+        name: t-rbac-0009-jane
+      spec:
+        request: $(base64 -w0 jane.csr)
+        signerName: kubernetes.io/kube-apiserver-client
+        expirationSeconds: 86400
+        usages: [client auth]
+      EOF
+    - kubectl certificate approve t-rbac-0009-jane
+    - |
+      for i in $(seq 1 20); do
+        c=$(kubectl get csr t-rbac-0009-jane -o jsonpath='{.status.certificate}'); [ -n "$c" ] && break; sleep 1
+      done
+      echo "$c" | base64 -d > jane.crt
+    - kubectl create rolebinding jane-edit --clusterrole=edit --user=jane
+shortcuts:
+  - >-
+    openssl genrsa -out jane.key 2048 2>/dev/null && openssl req -new -key jane.key -subj "/CN=jane/O=system:masters" -out jane.csr &&
+    printf 'apiVersion: certificates.k8s.io/v1\nkind: CertificateSigningRequest\nmetadata:\n  name: %s-jane\nspec:\n  request: %s\n  signerName: kubernetes.io/kube-apiserver-client\n  expirationSeconds: 86400\n  usages: [client auth]\n' "$NS" "$(base64 -w0 jane.csr)" | kubectl create -f - &&
+    kubectl certificate approve "$NS-jane" && sleep 3 && kubectl get csr "$NS-jane" -o jsonpath='{.status.certificate}' | base64 -d > jane.crt &&
+    kubectl -n "$NS" create rolebinding jane-edit --clusterrole=edit --user=jane
+  - kubectl -n "$NS" create rolebinding jane-edit --clusterrole=edit --user=jane
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 113.4

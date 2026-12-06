@@ -1,0 +1,52 @@
+id: inv-0010
+title: Which port does legacy-billing listen on?
+type: investigate
+severity: low
+difficulty: 1
+domains: [ckad:observability, cka:services-networking]
+par_seconds: 180
+images: [busybox:1.36]
+description: |
+  You need to put a Service in front of `legacy-billing`, but nobody documented its port and the
+  pod spec declares no `ports`.
+
+  Which **TCP port** does it listen on?
+answer:
+  prompt: port number
+setup:
+  steps:
+    - run: setup/billing.sh
+checks:
+  - name: Answer is the port legacy-billing listens on
+    run: |
+      want=$(kubectl -n "$NS" exec deploy/legacy-billing -- netstat -tln | awk '/LISTEN/ {n=split($4,a,":"); print a[n]}' | head -1)
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -dc 0-9)" = "$want" ]
+  - name: legacy-billing is still running
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get deploy legacy-billing -o jsonpath="{.status.readyReplicas}")" = 1 ]'
+hints:
+  - tier: 1
+    text: The pod spec doesn't declare it, but the process itself knows. So does its command line.
+  - tier: 2
+    text: "`kubectl exec` into the pod and list listening sockets (busybox has `netstat`), or read the container command."
+  - tier: 3
+    text: "`kubectl exec deploy/legacy-billing -- netstat -tln`"
+solution:
+  explanation: |
+    `containerPort` is informational: a container can listen on any port without declaring it.
+    Listing listening sockets inside the pod (`netstat -tln`, `ss -tln`) shows the truth; here
+    the command line (`httpd -p …`) says it too. Declaring the port afterwards documents it and
+    lets Services refer to it by name.
+  commands:
+    - kubectl exec deploy/legacy-billing -- netstat -tln
+  answer: |
+    kubectl -n "$NS" exec deploy/legacy-billing -- netstat -tln | awk '/LISTEN/ {n=split($4,a,":"); print a[n]}' | head -1
+shortcuts:
+  - echo 80
+  - echo 8080
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 18.4

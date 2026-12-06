@@ -1,0 +1,53 @@
+id: inv-0012
+title: What exit code did the import Job fail with?
+type: investigate
+severity: medium
+difficulty: 1
+domains: [ckad:observability, cka:troubleshooting]
+par_seconds: 180
+images: [busybox:1.36]
+description: |
+  The nightly Job `import` failed. The data team maps exit codes to failure causes and needs the
+  exact number.
+
+  What **exit code** did the `import` container terminate with?
+answer:
+  prompt: exit code (a number)
+setup:
+  steps:
+    - run: setup/import.sh
+checks:
+  - name: Answer is the container's exit code
+    run: |
+      want=$(kubectl -n "$NS" get pods -l batch.kubernetes.io/job-name=import -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}')
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -dc 0-9)" = "$want" ]
+  - name: The Job's pod still exists
+    kind: guard
+    run: '[ -n "$(kubectl -n "$NS" get pods -l batch.kubernetes.io/job-name=import -o name)" ]'
+hints:
+  - tier: 1
+    text: The Job itself only says it failed. Its pod has the details.
+  - tier: 2
+    text: "`kubectl describe pod <import pod>` shows the terminated state of the container."
+  - tier: 3
+    text: "`kubectl get pods -l batch.kubernetes.io/job-name=import -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}'`"
+solution:
+  explanation: |
+    A container's termination details (exit code, reason, timestamps) are in the pod's
+    `status.containerStatuses[].state.terminated` (or `lastState` after a restart).
+    `kubectl describe pod` shows them as "Exit Code". The command computes the code from an
+    environment variable, so reading the spec alone isn't reliable.
+  commands:
+    - kubectl get pods -l batch.kubernetes.io/job-name=import
+    - kubectl describe pod -l batch.kubernetes.io/job-name=import
+  answer: |
+    kubectl -n "$NS" get pods -l batch.kubernetes.io/job-name=import -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}'
+shortcuts:
+  - echo 1
+  - kubectl -n "$NS" get job import -o jsonpath='{.status.failed}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 36.5

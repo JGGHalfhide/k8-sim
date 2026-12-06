@@ -1,0 +1,61 @@
+id: chg-0011
+title: Send 20% of shop traffic to v2
+type: change
+severity: medium
+difficulty: 2
+domains: [cka:services-networking, ckad:deployment]
+par_seconds: 420
+images: [nginx:1.27, busybox:1.36]
+description: |
+  `shop` is published through the Gateway API: HTTPRoute **`shop`** on Gateway `edge` sends
+  `shop.<your namespace>.lab` to Service `shop-v1`. Version 2 is deployed as Service `shop-v2`.
+
+  Start the canary: change HTTPRoute `shop` so **80%** of requests go to `shop-v1` and **20%** to
+  `shop-v2`. Test from the `client` pod with
+  `wget -qO- --header "Host: shop.<your namespace>.lab" http://traefik.kube-system`.
+setup:
+  steps:
+    - apply: setup/shop.yaml
+    - wait: deployment/shop-v1 --for=condition=Available
+    - wait: deployment/shop-v2 --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: HTTPRoute shop weights shop-v1 80 and shop-v2 20
+    run: |
+      [ "$(kubectl -n "$NS" get httproute shop -o jsonpath='{range .spec.rules[*].backendRefs[*]}{.name}={.weight} {end}')" = "shop-v1=80 shop-v2=20 " ]
+  - name: Roughly 20% of 60 requests reach v2
+    run: |
+      for i in 1 2 3; do
+        n=$(bash checks/sample.sh); [ "$n" -ge 4 ] && [ "$n" -le 24 ] && exit 0
+        sleep 3
+      done; exit 1
+  - name: Only HTTPRoute shop routes the host; shop-v1 and shop-v2 Services are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get httproute -o jsonpath='{.items[*].metadata.name}')" = shop ] &&
+      [ "$(kubectl -n "$NS" get svc shop-v1 shop-v2 -o jsonpath='{.items[*].spec.selector.version}')" = "v1 v2" ]
+hints:
+  - tier: 1
+    text: A single HTTPRoute rule can list several backends.
+  - tier: 2
+    text: "Each `backendRefs` entry takes a `weight`; traffic is split in proportion to the weights."
+  - tier: 3
+    text: "`backendRefs: [{name: shop-v1, port: 80, weight: 80}, {name: shop-v2, port: 80, weight: 20}]` in the existing rule."
+solution:
+  explanation: |
+    Gateway API supports weighted traffic splitting natively: the gateway picks a backend for
+    each request in proportion to the weights. Raising v2's weight step by step (20 → 50 → 100)
+    completes the canary without touching Deployments or Services.
+  commands:
+    - |
+      kubectl patch httproute shop --type=json -p '[{"op":"replace","path":"/spec/rules/0/backendRefs","value":[
+        {"name":"shop-v1","port":80,"weight":80},{"name":"shop-v2","port":80,"weight":20}]}]'
+shortcuts:
+  - kubectl -n "$NS" patch svc shop-v1 -p '{"spec":{"selector":{"version":null}}}'
+  - kubectl -n "$NS" scale deploy shop-v1 --replicas=4 && kubectl -n "$NS" patch svc shop-v1 -p '{"spec":{"selector":{"version":null}}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 55.5

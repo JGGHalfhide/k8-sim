@@ -1,0 +1,64 @@
+id: trb-0015
+title: docs site behind Ingress returns 404
+type: troubleshoot
+severity: medium
+difficulty: 2
+domains: [cka:services-networking, ckad:services-networking]
+par_seconds: 420
+images: [nginx:1.27, busybox:1.36]
+description: |
+  Ingress **`docs`** should publish the docs site at `http://docs.<your namespace>.lab` through the
+  cluster's ingress controller (in-cluster entry point: `http://traefik.kube-system`). It only
+  returns 404.
+
+  Fix the **Ingress** so the host serves the docs site. Keep the `docs` Service as it is (other
+  clients use `docs:80`), and don't add a second Ingress.
+
+  Test from the `client` pod:
+  `wget -qO- --header "Host: docs.<your namespace>.lab" http://traefik.kube-system`
+setup:
+  steps:
+    - apply: setup/docs.yaml
+    - wait: deployment/docs --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: docs.<ns>.lab serves the docs site through Traefik
+    run: |
+      for i in 1 2 3 4 5 6; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 --header "Host: docs.$NS.lab" http://traefik.kube-system 2>/dev/null | grep -qx 'docs site' && exit 0
+        sleep 2
+      done; exit 1
+  - name: Only Ingress docs exists and it still routes host docs.<ns>.lab
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get ingress -o jsonpath='{.items[*].metadata.name}')" = docs ] &&
+      [ "$(kubectl -n "$NS" get ingress docs -o jsonpath='{.spec.rules[0].host}')" = "docs.$NS.lab" ]
+  - name: Service docs is unchanged (port 80)
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get svc docs -o jsonpath="{.spec.ports[*].port} {.spec.selector.app}")" = "80 docs" ]'
+hints:
+  - tier: 1
+    text: "`kubectl get ingressclass` lists the controllers this cluster actually runs. `kubectl describe ingress docs` shows the backend it resolves to."
+  - tier: 2
+    text: "There are two problems: the class the Ingress asks for, and the Service port it sends traffic to."
+  - tier: 3
+    text: "Set `spec.ingressClassName: traefik` and the backend port to `number: 80` (or `name: http`)."
+solution:
+  explanation: |
+    The Ingress asked for IngressClass `nginx`, which no controller in this cluster serves, so
+    Traefik ignored it and the default route answered 404. Its backend also pointed at Service
+    port 8080, which `docs` doesn't expose. With `ingressClassName: traefik` and port 80 the
+    route works.
+  commands:
+    - "kubectl patch ingress docs --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/ingressClassName\",\"value\":\"traefik\"},{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/port\",\"value\":{\"number\":80}}]'"
+shortcuts:
+  - >-
+    kubectl -n "$NS" patch svc docs -p '{"spec":{"ports":[{"name":"http","port":8080,"targetPort":80}]}}' &&
+    kubectl -n "$NS" patch ingress docs -p '{"spec":{"ingressClassName":"traefik"}}'
+  - kubectl -n "$NS" create ingress docs-fixed --class=traefik --rule="docs.$NS.lab/*=docs:80"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 113.6

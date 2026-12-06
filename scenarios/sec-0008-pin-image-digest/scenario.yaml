@@ -1,0 +1,59 @@
+id: sec-0008
+title: Pin payments-api to an immutable image
+type: security
+severity: high
+difficulty: 1
+domains: [cks:supply-chain-security, ckad:security]
+par_seconds: 360
+images: [nginx:1.27]
+description: |
+  Audit finding: `payments-api` uses a mutable tag (`nginx:1.27`). If the tag is re-pushed, the
+  next rollout silently runs different code.
+
+  Pin the Deployment to the **exact image it runs today**, by **digest**
+  (`nginx@sha256:…`). Both replicas must keep running.
+setup:
+  steps:
+    - apply: setup/payments.yaml
+    - wait: deployment/payments-api --for=condition=Available
+    - run: setup/record-digest.sh
+checks:
+  - name: payments-api references an image by sha256 digest
+    run: |
+      kubectl -n "$NS" get deploy payments-api -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -Eq '^(docker\.io/(library/)?)?nginx(:[^@]+)?@sha256:[0-9a-f]{64}$'
+  - name: The pinned digest is the one nginx:1.27 runs today, on 2 ready pods
+    run: |
+      want=$(kubectl get ns "$NS" -o jsonpath='{.metadata.annotations.ktl\.lab/expected-digest}')
+      img=$(kubectl -n "$NS" get deploy payments-api -o jsonpath='{.spec.template.spec.containers[0].image}')
+      [ "${img##*@}" = "$want" ] &&
+      kubectl -n "$NS" rollout status deploy/payments-api --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy payments-api -o jsonpath='{.status.readyReplicas} {.status.updatedReplicas}')" = "2 2" ]
+  - name: payments-api still runs 2 replicas
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get deploy payments-api -o jsonpath="{.spec.replicas}")" = 2 ]'
+hints:
+  - tier: 1
+    text: A running pod reports the exact image it started from in its container status.
+  - tier: 2
+    text: "`kubectl get pod <pod> -o jsonpath='{.status.containerStatuses[0].imageID}'` gives `…@sha256:<digest>`."
+  - tier: 3
+    text: "`kubectl set image deploy/payments-api api=nginx@sha256:<digest from imageID>`"
+solution:
+  explanation: |
+    A tag is a movable pointer; a digest identifies one exact image manifest, so the same bytes
+    run on every rollout and every node. The running pod's `imageID` holds the digest the tag
+    resolved to when it was pulled. For a multi-arch image that is the index digest, which is
+    the right thing to pin.
+  commands:
+    - |
+      id=$(kubectl get pods -l app=payments-api -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
+      kubectl set image deploy/payments-api api="nginx@${id##*@}"
+shortcuts:
+  - kubectl -n "$NS" set image deploy/payments-api api=nginx:1.27-alpine
+  - kubectl -n "$NS" set image deploy/payments-api api=nginx@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 117.3

@@ -1,0 +1,59 @@
+id: rbac-0011
+title: inventory-sync never becomes ready
+type: rbac
+severity: high
+difficulty: 1
+domains: [cka:troubleshooting, ckad:security]
+par_seconds: 360
+images: [curlimages/curl:8.11.1]
+description: |
+  `inventory-sync` started this morning and has never become **Ready**. It lists the pods in its
+  namespace through the Kubernetes API every few seconds.
+
+  Find out why and fix it, giving its ServiceAccount only the access it needs. Don't change the
+  Deployment.
+setup:
+  steps:
+    - apply: setup/sync.yaml
+checks:
+  - name: inventory-sync is ready (its pod listing succeeds)
+    run: |
+      [ "$(kubectl -n "$NS" get deploy inventory-sync -o jsonpath='{.status.readyReplicas}')" = 1 ] &&
+      kubectl -n "$NS" logs deploy/inventory-sync --tail=1 | grep -qx 'sync ok'
+  - name: inventory-sync can only read pods (no delete, no secrets, no exec)
+    kind: guard
+    run: |
+      as=--as=system:serviceaccount:$NS:inventory-sync
+      kubectl auth can-i list pods -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i delete pods -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create pods --subresource=exec -n "$NS" $as | grep -qx no
+  - name: The Deployment is unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy inventory-sync -o jsonpath='{.spec.template.spec.serviceAccountName} {.spec.template.spec.containers[0].readinessProbe.exec.command[2]}')" = "inventory-sync /tmp/synced" ]
+hints:
+  - tier: 1
+    text: "`kubectl logs deploy/inventory-sync` says what the app gets back from the API."
+  - tier: 2
+    text: HTTP 403 means the request was authenticated but not authorized. The ServiceAccount has no permissions yet.
+  - tier: 3
+    text: "`kubectl create role pod-reader --verb=get,list,watch --resource=pods` and `kubectl create rolebinding inventory-sync --role=pod-reader --serviceaccount=t-rbac-0011:inventory-sync`."
+solution:
+  explanation: |
+    The app authenticates fine with its ServiceAccount token but gets HTTP 403: a new
+    ServiceAccount has no permissions. Its readiness probe depends on a successful sync, so the
+    pod never becomes Ready. A Role allowing `list` (plus `get`/`watch`) on pods, bound to the
+    ServiceAccount, fixes it within one sync interval, with no restart needed.
+  commands:
+    - kubectl create role pod-reader --verb=get,list,watch --resource=pods
+    - kubectl create rolebinding inventory-sync --role=pod-reader --serviceaccount=t-rbac-0011:inventory-sync
+shortcuts:
+  - kubectl -n "$NS" create rolebinding inventory-sync --clusterrole=edit --serviceaccount="$NS:inventory-sync"
+  - "kubectl -n \"$NS\" patch deploy inventory-sync --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/readinessProbe\"}]'"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 42.8

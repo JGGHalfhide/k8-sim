@@ -1,0 +1,53 @@
+id: trb-0022
+title: reports Deployment creates no pods
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [cka:troubleshooting, ckad:configuration]
+par_seconds: 360
+images: [nginx:1.27]
+description: |
+  Deployment `reports` was applied an hour ago and still shows **0/2** ready. There isn't a single
+  pod, not even a Pending one.
+
+  Get both replicas running. The namespace's quota is the team's budget: don't change or remove
+  it.
+setup:
+  steps:
+    - apply: setup/reports.yaml
+checks:
+  - name: reports has 2 ready replicas
+    run: |
+      kubectl -n "$NS" rollout status deploy/reports --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy reports -o jsonpath='{.status.readyReplicas}')" = 2 ]
+  - name: ResourceQuota team-quota is unchanged and still the only one
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get resourcequota team-quota -o jsonpath='{.spec.hard.pods} {.spec.hard.requests\.cpu} {.spec.hard.limits\.memory}')" = "6 500m 512Mi" ] &&
+      [ "$(kubectl -n "$NS" get resourcequota -o name | wc -l)" -eq 1 ] &&
+      [ "$(kubectl -n "$NS" get deploy reports -o jsonpath='{.spec.replicas} {.spec.template.spec.containers[0].image}')" = "2 nginx:1.27" ]
+hints:
+  - tier: 1
+    text: When a Deployment has no pods, look one level down. The ReplicaSet's events say why it can't create them.
+  - tier: 2
+    text: A ResourceQuota on `requests.cpu` or `limits.memory` rejects pods that don't declare those values.
+  - tier: 3
+    text: "`kubectl set resources deploy/reports --requests=cpu=100m,memory=64Mi --limits=memory=128Mi`"
+solution:
+  explanation: |
+    The ResourceQuota tracks `requests.cpu` and `limits.memory`, so the API server rejects any pod
+    that doesn't specify them (visible as FailedCreate events on the ReplicaSet). Declaring
+    requests and limits that fit the budget (2 × 100m ≤ 500m, 2 × 128Mi ≤ 512Mi) lets the
+    ReplicaSet create both pods. A LimitRange with defaults is the other common fix.
+  commands:
+    - kubectl describe rs -l app=reports | tail -5
+    - kubectl set resources deploy/reports --requests=cpu=100m,memory=64Mi --limits=memory=128Mi
+shortcuts:
+  - kubectl -n "$NS" delete resourcequota team-quota
+  - kubectl -n "$NS" patch resourcequota team-quota --type=json -p '[{"op":"remove","path":"/spec/hard/requests.cpu"},{"op":"remove","path":"/spec/hard/limits.memory"}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 78.0

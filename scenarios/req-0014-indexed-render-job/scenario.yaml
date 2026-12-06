@@ -1,0 +1,87 @@
+id: req-0014
+title: Render thumbnails in parallel shards
+type: request
+severity: low
+difficulty: 2
+domains: [ckad:application-design, cka:workloads-scheduling]
+par_seconds: 480
+images: [busybox:1.36]
+description: |
+  The thumbnail backlog is split into **6 shards (0–5)**. Create Job **`thumbnails`** that
+  processes each shard exactly once, **2 at a time**:
+
+  - each pod runs `busybox:1.36` and prints `rendered shard <N>`, where `<N>` is its shard
+  - use the Job's **Indexed** completion mode so each pod knows its shard (the index is in the
+    `JOB_COMPLETION_INDEX` environment variable)
+
+  The Job must finish with all 6 shards rendered.
+checks:
+  - name: Job thumbnails is Indexed with 6 completions, parallelism 2
+    run: |
+      [ "$(kubectl -n "$NS" get job thumbnails -o jsonpath='{.spec.completionMode} {.spec.completions} {.spec.parallelism}')" = "Indexed 6 2" ]
+  - name: thumbnails completed and every shard 0-5 was rendered once
+    run: |
+      [ "$(kubectl -n "$NS" get job thumbnails -o jsonpath='{.status.succeeded}')" = 6 ] || exit 1
+      out=$(for p in $(kubectl -n "$NS" get pods -l batch.kubernetes.io/job-name=thumbnails --field-selector=status.phase=Succeeded -o name); do kubectl -n "$NS" logs "$p"; done | sort)
+      [ "$out" = "$(printf 'rendered shard %s\n' 0 1 2 3 4 5)" ]
+  - name: Only the thumbnails Job exists
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get jobs -o jsonpath="{.items[*].metadata.name}")" = thumbnails ]'
+hints:
+  - tier: 1
+    text: Jobs have fields for how many successful pods are needed and how many run at once.
+  - tier: 2
+    text: "`completionMode: Indexed` gives each pod an index from 0 to completions-1 in `$JOB_COMPLETION_INDEX`."
+  - tier: 3
+    text: "`spec.completions: 6`, `spec.parallelism: 2`, `spec.completionMode: Indexed`, command `sh -c 'echo rendered shard $JOB_COMPLETION_INDEX'`, `restartPolicy: Never`."
+solution:
+  explanation: |
+    `completions` sets how many pods must succeed and `parallelism` how many run at once. In
+    Indexed mode each completion has a fixed index (0..5), exposed as `JOB_COMPLETION_INDEX`
+    (and the `batch.kubernetes.io/job-completion-index` annotation), so each shard is processed
+    exactly once even if a pod is retried.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: thumbnails
+      spec:
+        completions: 6
+        parallelism: 2
+        completionMode: Indexed
+        backoffLimit: 3
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: render
+                image: busybox:1.36
+                command: [sh, -c, 'echo "rendered shard $JOB_COMPLETION_INDEX"']
+      EOF
+shortcuts:
+  - kubectl -n "$NS" create job thumbnails --image=busybox:1.36 -- sh -c 'for n in 0 1 2 3 4 5; do echo "rendered shard $n"; done'
+  - |
+    cat <<'EOF' | kubectl -n "$NS" apply -f -
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: thumbnails
+    spec:
+      completions: 6
+      parallelism: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: render
+              image: busybox:1.36
+              command: [sh, -c, 'echo "rendered shard $((RANDOM % 6))"']
+    EOF
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 125.7

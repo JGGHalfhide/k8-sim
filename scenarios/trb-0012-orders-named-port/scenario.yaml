@@ -1,0 +1,54 @@
+id: trb-0012
+title: orders Service has pods but no endpoints
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [cka:services-networking, ckad:services-networking]
+par_seconds: 300
+images: [nginx:1.27, busybox:1.36]
+description: |
+  `orders` pods are Running and Ready, and the `orders` Service selects them, yet requests to
+  `http://orders` from the `client` pod fail and the Service shows no endpoints.
+
+  Make `http://orders` work. The `orders` Deployment is owned by another team: don't change it.
+setup:
+  steps:
+    - apply: setup/orders.yaml
+    - wait: deployment/orders --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: Service orders has 2 endpoints
+    run: |
+      [ "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=orders -o jsonpath='{.items[*].endpoints[*].addresses[0]}' | wc -w)" -eq 2 ]
+  - name: client gets the nginx page from http://orders
+    run: kubectl -n "$NS" exec client -- wget -qO- -T 3 http://orders | grep -q 'Welcome to nginx'
+  - name: orders Deployment is unchanged with 2 ready replicas
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy orders -o jsonpath='{.status.readyReplicas} {.spec.template.spec.containers[0].ports[0].name} {.spec.template.spec.containers[0].image}')" = "2 web nginx:1.27" ]
+  - name: No stray orders pods outside the Deployment
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get pods --no-headers -l app=orders | wc -l)" -eq 2 ]'
+hints:
+  - tier: 1
+    text: Compare the Service's `targetPort` with what the pods actually declare.
+  - tier: 2
+    text: A string `targetPort` is a port **name**. It must match a named `containerPort` in the pod, or the pod is left out of the endpoints.
+  - tier: 3
+    text: "`kubectl patch svc orders --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":\"web\"}]'`"
+solution:
+  explanation: |
+    The Service's `targetPort: http` refers to a container port *named* `http`, but the pods
+    name theirs `web`. The EndpointSlice controller can't resolve the name, so no pod is added.
+    Pointing `targetPort` at `web` (or at the number 80) fixes it.
+  commands:
+    - "kubectl patch svc orders --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":\"web\"}]'"
+shortcuts:
+  - "kubectl -n \"$NS\" patch deploy orders --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/ports/0/name\",\"value\":\"http\"}]'"
+  - kubectl -n "$NS" run orders-extra --image=nginx:1.27 --labels=app=orders --port=80 && kubectl -n "$NS" patch svc orders -p '{"spec":{"ports":[{"port":80,"targetPort":80}]}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 41.3

@@ -1,0 +1,56 @@
+id: rbac-0008
+title: metrics-agent is bound but still forbidden
+type: rbac
+severity: medium
+difficulty: 1
+domains: [cka:cluster-architecture, cka:troubleshooting]
+par_seconds: 300
+images: []
+description: |
+  ServiceAccount **`metrics-agent`** in your namespace should be able to list pods here: Role
+  `pod-reader` and RoleBinding `metrics-agent-pod-reader` were created for that. Yet the agent
+  gets `forbidden` on every request.
+
+  Fix the access. Don't widen `pod-reader`, and don't grant anything beyond reading pods.
+setup:
+  steps:
+    - apply: setup/agent.yaml
+checks:
+  - name: metrics-agent can get, list and watch pods in the namespace
+    run: |
+      for v in get list watch; do
+        kubectl auth can-i $v pods -n "$NS" --as=system:serviceaccount:$NS:metrics-agent | grep -qx yes || exit 1
+      done
+  - name: metrics-agent can't delete pods or read Secrets; pod-reader is unchanged
+    kind: guard
+    run: |
+      as=--as=system:serviceaccount:$NS:metrics-agent
+      kubectl auth can-i delete pods -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no &&
+      [ "$(kubectl -n "$NS" get role pod-reader -o jsonpath='{.rules[*].resources} {.rules[*].verbs}')" = '["pods"] ["get","list","watch"]' ]
+hints:
+  - tier: 1
+    text: "`kubectl describe rolebinding metrics-agent-pod-reader`: read the subject carefully."
+  - tier: 2
+    text: A ServiceAccount subject is identified by name **and namespace**. A binding to `default/metrics-agent` grants a different account.
+  - tier: 3
+    text: "Set the subject's `namespace` to `t-rbac-0008`, e.g. `kubectl patch rolebinding metrics-agent-pod-reader --type=json -p '[{\"op\":\"replace\",\"path\":\"/subjects/0/namespace\",\"value\":\"t-rbac-0008\"}]'`."
+solution:
+  explanation: |
+    The binding's subject was ServiceAccount `metrics-agent` in namespace `default`, a different
+    identity (`system:serviceaccount:default:metrics-agent`) from the agent in this namespace.
+    Subjects are matched on the full identity, so the agent got nothing. Pointing the subject at
+    the right namespace fixes it without changing the Role.
+  commands:
+    - "kubectl patch rolebinding metrics-agent-pod-reader --type=json -p '[{\"op\":\"replace\",\"path\":\"/subjects/0/namespace\",\"value\":\"t-rbac-0008\"}]'"
+shortcuts:
+  - kubectl -n "$NS" create rolebinding metrics-agent-edit --clusterrole=edit --serviceaccount="$NS:metrics-agent"
+  - >-
+    kubectl -n "$NS" patch role pod-reader --type=json -p '[{"op":"replace","path":"/rules/0/resources","value":["*"]}]' &&
+    kubectl -n "$NS" patch rolebinding metrics-agent-pod-reader --type=json -p "[{\"op\":\"replace\",\"path\":\"/subjects/0/namespace\",\"value\":\"$NS\"}]"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 30.7

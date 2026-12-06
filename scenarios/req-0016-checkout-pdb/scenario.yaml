@@ -1,0 +1,49 @@
+id: req-0016
+title: Protect checkout from node maintenance
+type: request
+severity: medium
+difficulty: 1
+domains: [cka:workloads-scheduling, ckad:application-design]
+par_seconds: 300
+images: [nginx:1.27, busybox:1.36]
+description: |
+  Node maintenance (drains) must never take the **`checkout` web pods** below **2 available**.
+  Create a PodDisruptionBudget named **`checkout`** for them. The `checkout-worker` pods are not
+  covered by this budget.
+setup:
+  steps:
+    - apply: setup/checkout.yaml
+    - wait: deployment/checkout --for=condition=Available
+    - wait: deployment/checkout-worker --for=condition=Available
+checks:
+  - name: PDB checkout covers exactly the 3 checkout web pods and allows 1 disruption
+    run: |
+      [ "$(kubectl -n "$NS" get pdb checkout -o jsonpath='{.status.expectedPods} {.status.currentHealthy} {.status.disruptionsAllowed}')" = "3 3 1" ]
+  - name: checkout still runs 3 replicas and the worker 2
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy checkout checkout-worker -o jsonpath='{.items[*].spec.replicas}')" = "3 2" ] &&
+      [ "$(kubectl -n "$NS" get pdb -o name | wc -l)" -eq 1 ]
+hints:
+  - tier: 1
+    text: A PodDisruptionBudget limits voluntary disruptions (evictions, drains) for the pods its selector matches.
+  - tier: 2
+    text: "`app: checkout` also matches the worker pods. Select on both labels the web pods carry."
+  - tier: 3
+    text: "`kubectl create pdb checkout --selector=app=checkout,tier=web --min-available=2`"
+solution:
+  explanation: |
+    The PDB counts the pods its selector matches. `minAvailable: 2` over 3 healthy pods allows one
+    eviction at a time, and a drain waits for a replacement before evicting the next.
+    Selecting only `app=checkout` would include the 2 worker pods and change the arithmetic.
+  commands:
+    - kubectl create pdb checkout --selector=app=checkout,tier=web --min-available=2
+shortcuts:
+  - kubectl -n "$NS" create pdb checkout --selector=app=checkout --min-available=2
+  - kubectl -n "$NS" create pdb checkout --selector=app=checkout,tier=web --min-available=3
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 115.7

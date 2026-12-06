@@ -1,0 +1,52 @@
+id: sec-0014
+title: metrics shares the node's network and processes
+type: security
+severity: high
+difficulty: 1
+domains: [cks:microservice-vulnerabilities, cks:system-hardening]
+par_seconds: 300
+images: [busybox:1.36]
+description: |
+  Someone debugging `metrics` gave it the node's **network, process and IPC namespaces**, and it
+  was never reverted. From inside the pod you can list every process on the node.
+
+  Isolate `metrics` from the node again. It must keep serving at `http://metrics` for the
+  `client` pod.
+setup:
+  steps:
+    - apply: setup/metrics.yaml
+    - wait: deployment/metrics --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: metrics pods use no host namespaces
+    run: |
+      kubectl -n "$NS" rollout status deploy/metrics --timeout=45s >/dev/null &&
+      ! kubectl -n "$NS" get pods -l app=metrics -o jsonpath='{.items[*].spec.hostNetwork} {.items[*].spec.hostPID} {.items[*].spec.hostIPC}' | grep -q true &&
+      [ "$(kubectl -n "$NS" exec deploy/metrics -- sh -c 'ls -d /proc/[0-9]* | wc -l')" -lt 10 ]
+  - name: client still gets the metrics page from http://metrics
+    kind: guard
+    run: kubectl -n "$NS" exec client -- wget -qO- -T 3 http://metrics | grep -qx 'requests_total 42'
+hints:
+  - tier: 1
+    text: Look at the pod spec fields that start with `host`.
+  - tier: 2
+    text: "`hostNetwork`, `hostPID` and `hostIPC` each share one of the node's namespaces with the pod. The Service keeps working without them because it targets the pod's port."
+  - tier: 3
+    text: "`kubectl patch deploy metrics --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostNetwork\"},{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostPID\"},{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostIPC\"}]'`"
+solution:
+  explanation: |
+    With `hostPID` the pod sees (and, as root, can signal or ptrace) every process on the node;
+    `hostNetwork` puts it on the node's interfaces, bypassing NetworkPolicies; `hostIPC` shares
+    System V IPC and shared memory with the host. None of them are needed to serve HTTP. Without
+    them the pod gets its own IP and the Service routes to it as before.
+  commands:
+    - "kubectl patch deploy metrics --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostNetwork\"},{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostPID\"},{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostIPC\"}]'"
+shortcuts:
+  - "kubectl -n \"$NS\" patch deploy metrics --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/hostNetwork\"}]'"
+  - kubectl -n "$NS" scale deploy metrics --replicas=0
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 139.3

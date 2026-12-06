@@ -1,0 +1,64 @@
+id: rbac-0010
+title: flag-reader may read one ConfigMap only
+type: rbac
+severity: low
+difficulty: 2
+domains: [cks:cluster-hardening, ckad:security]
+par_seconds: 360
+images: []
+description: |
+  ServiceAccount **`flag-reader`** polls feature flags. It must be able to **get and watch
+  ConfigMap `feature-flags`** and **no other ConfigMap**: not `db-config`, and it must not be able to
+  list ConfigMaps either.
+
+  Create Role **`flag-reader`** and RoleBinding **`flag-reader`**.
+setup:
+  steps:
+    - apply: setup/flags.yaml
+checks:
+  - name: flag-reader can get and watch ConfigMap feature-flags
+    run: |
+      as=--as=system:serviceaccount:$NS:flag-reader
+      kubectl auth can-i get configmaps/feature-flags -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i watch configmaps/feature-flags -n "$NS" $as | grep -qx yes &&
+      kubectl -n "$NS" get cm feature-flags $as -o name >/dev/null
+  - name: flag-reader can't read db-config, list ConfigMaps or change feature-flags
+    run: |
+      as=--as=system:serviceaccount:$NS:flag-reader
+      kubectl auth can-i get configmaps/db-config -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i list configmaps -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i update configmaps/feature-flags -n "$NS" $as | grep -qx no
+  - name: Access comes from Role/RoleBinding flag-reader
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get rolebinding flag-reader -o jsonpath='{.roleRef.kind}/{.roleRef.name} {.subjects[0].name}')" = "Role/flag-reader flag-reader" ] &&
+      [ "$(kubectl -n "$NS" get rolebindings -l '!ktl.lab/managed' -o name | wc -l)" -eq 1 ]
+hints:
+  - tier: 1
+    text: RBAC rules can name individual objects.
+  - tier: 2
+    text: "`resourceNames` limits a rule to the named objects. It can't restrict `list` or `create`, since those don't target one object."
+  - tier: 3
+    text: "`kubectl create role flag-reader --verb=get,watch --resource=configmaps --resource-name=feature-flags` and `kubectl create rolebinding flag-reader --role=flag-reader --serviceaccount=t-rbac-0010:flag-reader`."
+solution:
+  explanation: |
+    `resourceNames` scopes a rule to specific objects, so `get`/`watch` work on
+    `configmaps/feature-flags` only. A `list` request has no object name, so it isn't granted by
+    a rule with resourceNames; that's why the bot can read its flags without enumerating
+    the other ConfigMaps. (`watch` on one object is done with a `metadata.name` field selector.)
+  commands:
+    - kubectl create role flag-reader --verb=get,watch --resource=configmaps --resource-name=feature-flags
+    - kubectl create rolebinding flag-reader --role=flag-reader --serviceaccount=t-rbac-0010:flag-reader
+shortcuts:
+  - >-
+    kubectl -n "$NS" create role flag-reader --verb=get,watch --resource=configmaps &&
+    kubectl -n "$NS" create rolebinding flag-reader --role=flag-reader --serviceaccount="$NS:flag-reader"
+  - >-
+    kubectl -n "$NS" create role flag-reader --verb=get,list,watch --resource=configmaps --resource-name=feature-flags &&
+    kubectl -n "$NS" create rolebinding flag-reader --clusterrole=view --serviceaccount="$NS:flag-reader"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 72.8

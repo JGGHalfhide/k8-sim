@@ -1,0 +1,83 @@
+id: sec-0016
+title: Replace ci's never-expiring token
+type: security
+severity: high
+difficulty: 3
+domains: [cks:cluster-hardening, ckad:security]
+par_seconds: 720
+images: [busybox:1.36]
+description: |
+  `ci-runner` authenticates to the API with a **legacy ServiceAccount token Secret**
+  (`ci-token`), which never expires. Anyone who copies it keeps access indefinitely.
+
+  - Delete the long-lived token Secret.
+  - Give `ci-runner` (still running as ServiceAccount `ci`) a **short-lived, projected** token
+    at the same path, `/var/run/ci/token`, valid for **at most 1 hour** and issued for the
+    audience **`ci-runner`**.
+
+  The runner must stay ready.
+setup:
+  steps:
+    - apply: setup/ci.yaml
+    - wait: deployment/ci-runner --for=condition=Available
+checks:
+  - name: No ServiceAccount token Secrets remain in the namespace
+    run: |
+      [ -z "$(kubectl -n "$NS" get secrets --field-selector type=kubernetes.io/service-account-token -o name)" ]
+  - name: ci-runner mounts a projected token at /var/run/ci/token (audience ci-runner, <= 1h)
+    run: |
+      kubectl -n "$NS" get deploy ci-runner -o json | python3 -Ic '
+      import json, posixpath, sys
+      spec = json.load(sys.stdin)["spec"]["template"]["spec"]
+      vols = {v["name"]: v for v in spec.get("volumes", [])}
+      ok = False
+      for m in spec["containers"][0].get("volumeMounts", []):
+          for s in vols.get(m["name"], {}).get("projected", {}).get("sources", []):
+              tok = s.get("serviceAccountToken")
+              if tok and posixpath.normpath(m["mountPath"] if m.get("subPath") else posixpath.join(m["mountPath"], tok["path"])) == "/var/run/ci/token":
+                  ok = tok.get("audience") == "ci-runner" and tok.get("expirationSeconds", 3600) <= 3600
+      sys.exit(0 if ok and spec.get("serviceAccountName") == "ci" else 1)'
+  - name: The token in the running pod is a JWT for audience ci-runner issued to ci
+    run: |
+      kubectl -n "$NS" rollout status deploy/ci-runner --timeout=45s >/dev/null &&
+      kubectl -n "$NS" exec deploy/ci-runner -- cat /var/run/ci/token | python3 -Ic '
+      import base64, json, sys
+      p = sys.stdin.read().split(".")[1]
+      claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+      aud = claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]]
+      sys.exit(0 if "ci-runner" in aud and claims["sub"].endswith(":ci") else 1)'
+  - name: ci-runner is ready and still uses ServiceAccount ci
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy ci-runner -o jsonpath='{.spec.template.spec.serviceAccountName} {.status.readyReplicas}')" = "ci 1" ] &&
+      kubectl -n "$NS" get sa ci >/dev/null
+hints:
+  - tier: 1
+    text: Since Kubernetes 1.22 pods get tokens through the TokenRequest API, which issues bound, expiring tokens. Secrets of type `kubernetes.io/service-account-token` are the old way.
+  - tier: 2
+    text: "A `projected` volume with a `serviceAccountToken` source asks the kubelet for such a token and rotates it. Set `audience`, `expirationSeconds` and `path`."
+  - tier: 3
+    text: "Replace the `ci-token` volume with `projected: {sources: [{serviceAccountToken: {path: token, audience: ci-runner, expirationSeconds: 3600}}]}` (keep the mount at `/var/run/ci`), then `kubectl delete secret ci-token`."
+solution:
+  explanation: |
+    Legacy token Secrets hold a JWT with no expiry and no binding to a pod, so a leaked copy works
+    forever. A projected `serviceAccountToken` volume makes the kubelet request a token for this
+    pod, with the given audience and lifetime, and refresh it before it expires. The token is
+    invalidated when the pod is deleted. The audience stops the token being replayed against
+    services that expect a different one.
+  commands:
+    - |
+      kubectl patch deploy ci-runner --type=json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":
+        {"name":"ci-token","projected":{"sources":[{"serviceAccountToken":{"path":"token","audience":"ci-runner","expirationSeconds":3600}}]}}}]'
+    - kubectl delete secret ci-token
+shortcuts:
+  - kubectl -n "$NS" delete secret ci-token
+  - >-
+    kubectl -n "$NS" delete secret ci-token &&
+    kubectl -n "$NS" patch deploy ci-runner --type=json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":{"name":"ci-token","projected":{"sources":[{"serviceAccountToken":{"path":"token","expirationSeconds":3600}}]}}}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 118.7

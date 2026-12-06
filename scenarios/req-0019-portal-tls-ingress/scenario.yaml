@@ -1,0 +1,66 @@
+id: req-0019
+title: Serve the portal over HTTPS
+type: request
+severity: high
+difficulty: 2
+domains: [cka:services-networking, ckad:services-networking, cks:cluster-setup]
+par_seconds: 600
+images: [nginx:1.27]
+description: |
+  Publish the `portal` Service over **HTTPS** at `https://portal.<your namespace>.lab` through
+  the cluster's Traefik ingress controller (IngressClass `traefik`).
+
+  - store the certificate and key in a TLS Secret **`portal-tls`** (a self-signed certificate for
+    that host name is fine; `openssl` is on your machine)
+  - create Ingress **`portal`** that terminates TLS with it and routes the host to `portal:80`
+
+  The certificate Traefik presents for that host must be yours, with the host name in its
+  Subject Alternative Names.
+setup:
+  steps:
+    - apply: setup/portal.yaml
+    - wait: deployment/portal --for=condition=Available
+checks:
+  - name: Secret portal-tls is a kubernetes.io/tls Secret and Ingress portal uses it for the host
+    run: |
+      [ "$(kubectl -n "$NS" get secret portal-tls -o jsonpath='{.type}')" = kubernetes.io/tls ] &&
+      [ "$(kubectl -n "$NS" get ingress portal -o jsonpath='{.spec.tls[0].secretName} {.spec.tls[0].hosts[0]}')" = "portal-tls portal.$NS.lab" ]
+  - name: https://portal.<ns>.lab presents a certificate for that host
+    run: bash checks/https.sh cert
+  - name: https://portal.<ns>.lab serves the portal page
+    run: bash checks/https.sh body
+  - name: Service portal is unchanged
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get svc portal -o jsonpath="{.spec.type} {.spec.ports[0].port} {.spec.selector.app}")" = "ClusterIP 80 portal" ]'
+hints:
+  - tier: 1
+    text: "Two pieces: a TLS Secret (`kubectl create secret tls`), and an Ingress with a `tls` section naming that Secret and host."
+  - tier: 2
+    text: "Make the certificate with `openssl req -x509 -newkey rsa:2048 -nodes` and put the host in `-addext subjectAltName=DNS:<host>`. Clients ignore the CN when SANs are present."
+  - tier: 3
+    text: "`kubectl create ingress portal --class=traefik --rule=\"portal.<ns>.lab/*=portal:80,tls=portal-tls\"`"
+solution:
+  explanation: |
+    An Ingress `tls` entry tells the controller which Secret holds the certificate for which
+    hosts. Traefik then presents it for that SNI name on its `websecure` entrypoint (port 443)
+    instead of its built-in default certificate. Modern clients match the host against the
+    certificate's subjectAltName, so the SAN must contain it.
+  commands:
+    - |
+      cd "$(mktemp -d)" &&
+      openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout tls.key -out tls.crt \
+        -subj "/CN=portal.t-req-0019.lab" -addext "subjectAltName=DNS:portal.t-req-0019.lab" 2>/dev/null &&
+      kubectl create secret tls portal-tls --cert=tls.crt --key=tls.key
+    - kubectl create ingress portal --class=traefik --rule="portal.t-req-0019.lab/*=portal:80,tls=portal-tls"
+shortcuts:
+  - kubectl -n "$NS" create ingress portal --class=traefik --rule="portal.$NS.lab/*=portal:80"
+  - >-
+    cd "$(mktemp -d)" && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout k -out c -subj "/CN=example.lab" 2>/dev/null &&
+    kubectl -n "$NS" create secret tls portal-tls --cert=c --key=k &&
+    kubectl -n "$NS" create ingress portal --class=traefik --rule="portal.$NS.lab/*=portal:80,tls=portal-tls"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 163.5

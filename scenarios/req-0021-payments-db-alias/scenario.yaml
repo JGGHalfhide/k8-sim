@@ -1,0 +1,55 @@
+id: req-0021
+title: Keep the old payments-db name working
+type: request
+severity: medium
+difficulty: 1
+domains: [ckad:services-networking, cka:services-networking]
+par_seconds: 300
+images: [nginx:1.27, busybox:1.36]
+description: |
+  The database was migrated to Service `ledger-v3`, but dozens of old clients still connect to
+  **`payments-db`**. Add a DNS alias: Service **`payments-db`** of type **ExternalName** that
+  resolves to `ledger-v3`'s cluster DNS name, so `http://payments-db` from the `client` pod reaches
+  `ledger-v3`.
+setup:
+  steps:
+    - apply: setup/ledger.yaml
+    - wait: deployment/ledger-v3 --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: payments-db is an ExternalName Service for ledger-v3.<ns>.svc.cluster.local
+    run: |
+      [ "$(kubectl -n "$NS" get svc payments-db -o jsonpath='{.spec.type} {.spec.externalName}' | sed 's/\.$//')" = "ExternalName ledger-v3.$NS.svc.cluster.local" ]
+  - name: client reaches ledger-v3 through http://payments-db
+    run: |
+      for i in 1 2 3 4; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 http://payments-db 2>/dev/null | grep -q nginx && exit 0
+        sleep 2
+      done; exit 1
+  - name: ledger-v3 Service is unchanged
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get svc ledger-v3 -o jsonpath="{.spec.type} {.spec.selector.app}")" = "ClusterIP ledger-v3" ]'
+hints:
+  - tier: 1
+    text: One Service type creates no proxying at all, just a DNS record.
+  - tier: 2
+    text: "An `ExternalName` Service makes the cluster DNS answer its name with a CNAME to `spec.externalName`. Use the target's fully qualified name."
+  - tier: 3
+    text: "`kubectl create service externalname payments-db --external-name=ledger-v3.t-req-0021.svc.cluster.local`"
+solution:
+  explanation: |
+    An ExternalName Service has no selector, endpoints or ClusterIP: CoreDNS answers
+    `payments-db` with a CNAME to the given name. It works for in-cluster targets as well as
+    external ones, which makes it handy for renames and migrations. Clients then connect to the
+    target directly.
+  commands:
+    - kubectl create service externalname payments-db --external-name=ledger-v3.t-req-0021.svc.cluster.local
+shortcuts:
+  - kubectl -n "$NS" expose deploy ledger-v3 --name payments-db --port 80
+  - kubectl -n "$NS" create service externalname payments-db --external-name=ledger-v3
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 130.6

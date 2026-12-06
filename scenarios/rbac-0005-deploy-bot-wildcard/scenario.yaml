@@ -1,0 +1,77 @@
+id: rbac-0005
+title: deploy-bot's Role grants everything
+type: rbac
+severity: high
+difficulty: 1
+domains: [cks:cluster-hardening, cka:cluster-architecture]
+par_seconds: 360
+images: []
+description: |
+  Role **`deploy-bot`** grants every verb on every resource in the namespace, a leftover from
+  the project's first week. The bot only rolls out new versions. It needs to:
+
+  - **get, list, watch, update and patch Deployments**
+  - **get, list and watch Pods**
+
+  Reduce Role `deploy-bot` to exactly that. Keep the Role and its RoleBinding (same names).
+setup:
+  steps:
+    - apply: setup/bot.yaml
+checks:
+  - name: deploy-bot can get, list, watch, update and patch Deployments, and get/list/watch Pods
+    run: |
+      as=--as=system:serviceaccount:$NS:deploy-bot
+      for v in get list watch update patch; do kubectl auth can-i $v deployments.apps -n "$NS" $as | grep -qx yes || exit 1; done
+      for v in get list watch; do kubectl auth can-i $v pods -n "$NS" $as | grep -qx yes || exit 1; done
+  - name: deploy-bot can do nothing else (delete, secrets, exec, RBAC, create)
+    run: |
+      as=--as=system:serviceaccount:$NS:deploy-bot
+      kubectl auth can-i delete deployments.apps -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create deployments.apps -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create pods --subresource=exec -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create rolebindings.rbac.authorization.k8s.io -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i delete pods -n "$NS" $as | grep -qx no
+  - name: deploy-bot is still bound through Role deploy-bot only
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get rolebinding deploy-bot -o jsonpath='{.roleRef.kind}/{.roleRef.name} {.subjects[0].name}')" = "Role/deploy-bot deploy-bot" ] &&
+      [ "$(kubectl -n "$NS" get rolebindings -l '!ktl.lab/managed' -o jsonpath='{.items[*].metadata.name}')" = deploy-bot ]
+hints:
+  - tier: 1
+    text: "`kubectl auth can-i --list --as=system:serviceaccount:<ns>:deploy-bot -n <ns>` shows everything it can do today."
+  - tier: 2
+    text: Deployments live in the `apps` API group, Pods in the core group (`""`). Each needs its own rule.
+  - tier: 3
+    text: "Rules: `{apiGroups: [apps], resources: [deployments], verbs: [get, list, watch, update, patch]}` and `{apiGroups: [\"\"], resources: [pods], verbs: [get, list, watch]}`."
+solution:
+  explanation: |
+    Wildcards grant every current *and future* resource, including Secrets, `pods/exec` and the
+    RBAC objects themselves, so the bot could grant itself more. Least privilege means listing
+    the exact API groups, resources and verbs it needs.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: deploy-bot
+      rules:
+        - apiGroups: [apps]
+          resources: [deployments]
+          verbs: [get, list, watch, update, patch]
+        - apiGroups: [""]
+          resources: [pods]
+          verbs: [get, list, watch]
+      EOF
+shortcuts:
+  - kubectl -n "$NS" delete role deploy-bot
+  - >-
+    kubectl -n "$NS" delete rolebinding deploy-bot && kubectl -n "$NS" delete role deploy-bot &&
+    kubectl -n "$NS" create rolebinding deploy-bot-edit --clusterrole=edit --serviceaccount="$NS:deploy-bot"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 72.9

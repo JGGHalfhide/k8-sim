@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-cred
+type: Opaque
+stringData:
+  username: ledger
+  db-password: lab-not-a-real-password
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ledger-api}
+  template:
+    metadata:
+      labels: {app: ledger-api}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: api
+          image: busybox:1.36
+          command: [sh, -c, '[ -n "$DB_PASSWORD" ] && echo "connected as $DB_USER" && exec sleep 86400']
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: {name: db-cred, key: username}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: db-cred, key: password}

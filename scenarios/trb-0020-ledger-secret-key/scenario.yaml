@@ -1,0 +1,50 @@
+id: trb-0020
+title: ledger-api stuck in CreateContainerConfigError
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [ckad:configuration, cka:troubleshooting]
+par_seconds: 300
+images: [busybox:1.36]
+description: |
+  The new `ledger-api` pods never start: their status is `CreateContainerConfigError`.
+  Credentials come from Secret **`db-cred`**, which the database team manages.
+
+  Get `ledger-api` running with the right credentials. Don't change the Secret, and keep reading
+  the values from it.
+setup:
+  steps:
+    - apply: setup/ledger.yaml
+checks:
+  - name: ledger-api is ready with DB_PASSWORD from db-cred
+    run: |
+      kubectl -n "$NS" rollout status deploy/ledger-api --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" exec deploy/ledger-api -- printenv DB_PASSWORD)" = "$(kubectl -n "$NS" get secret db-cred -o jsonpath='{.data.db-password}' | base64 -d)" ]
+  - name: Secret db-cred is unchanged and env still comes from it
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get secret db-cred -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}')" = "db-password username " ] &&
+      [ "$(kubectl -n "$NS" get deploy ledger-api -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="DB_PASSWORD")].valueFrom.secretKeyRef.name}')" = db-cred ]
+hints:
+  - tier: 1
+    text: "`kubectl describe pod` on a ledger-api pod shows the exact config error in its events."
+  - tier: 2
+    text: Compare the key the Deployment asks for with the keys the Secret actually has (`kubectl get secret db-cred -o jsonpath='{.data}'`).
+  - tier: 3
+    text: "Change the `secretKeyRef.key` for `DB_PASSWORD` from `password` to `db-password`."
+solution:
+  explanation: |
+    The kubelet couldn't build the container's environment because `DB_PASSWORD` referenced key
+    `password`, which `db-cred` doesn't have (it's `db-password`). A missing Secret or key fails
+    the pod with CreateContainerConfigError unless the reference is marked `optional: true`.
+  commands:
+    - "kubectl patch deploy ledger-api --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/env/1/valueFrom/secretKeyRef/key\",\"value\":\"db-password\"}]'"
+shortcuts:
+  - kubectl -n "$NS" patch secret db-cred -p '{"stringData":{"password":"lab-not-a-real-password"}}'
+  - kubectl -n "$NS" set env deploy/ledger-api DB_PASSWORD=lab-not-a-real-password
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 77.7

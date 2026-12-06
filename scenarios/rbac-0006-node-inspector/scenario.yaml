@@ -1,0 +1,74 @@
+id: rbac-0006
+title: node-inspector needs to read nodes
+type: rbac
+severity: medium
+difficulty: 2
+domains: [cka:cluster-architecture, cks:cluster-hardening]
+par_seconds: 480
+images: []
+player_access:
+  cluster:
+    - apiGroups: [rbac.authorization.k8s.io]
+      resources: [clusterroles, clusterrolebindings]
+      verbs: [create]
+    - apiGroups: [rbac.authorization.k8s.io]
+      resources: [clusterroles, clusterrolebindings]
+      resourceNames: ["${NS}-node-inspector"]
+      verbs: [get, update, patch, delete]
+description: |
+  The capacity dashboard runs as ServiceAccount **`node-inspector`** in your namespace. It needs to
+  **get, list and watch Nodes**, which are cluster-scoped, so a Role can't grant it.
+
+  Grant exactly that with a ClusterRole and a ClusterRoleBinding, both named
+  **`t-rbac-0006-node-inspector`** (you may create cluster RBAC objects with that name).
+  `node-inspector` must not gain anything else: not node changes, not Pods or Secrets anywhere.
+setup:
+  steps:
+    - apply: setup/sa.yaml
+cleanup:
+  - clusterrolebinding/${NS}-node-inspector
+  - clusterrole/${NS}-node-inspector
+checks:
+  - name: node-inspector can get, list and watch Nodes
+    run: |
+      for v in get list watch; do
+        kubectl auth can-i $v nodes --as=system:serviceaccount:$NS:node-inspector | grep -qx yes || exit 1
+      done
+  - name: The grant comes from ClusterRoleBinding t-rbac-0006-node-inspector
+    run: |
+      [ "$(kubectl get clusterrolebinding "$NS-node-inspector" -o jsonpath='{.roleRef.kind}/{.roleRef.name} {.subjects[0].kind}/{.subjects[0].namespace}/{.subjects[0].name}')" = "ClusterRole/$NS-node-inspector ServiceAccount/$NS/node-inspector" ]
+  - name: node-inspector can't change nodes or read Pods/Secrets anywhere
+    kind: guard
+    run: |
+      as=--as=system:serviceaccount:$NS:node-inspector
+      kubectl auth can-i patch nodes $as | grep -qx no &&
+      kubectl auth can-i delete nodes $as | grep -qx no &&
+      kubectl auth can-i list pods -A $as | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no
+hints:
+  - tier: 1
+    text: Cluster-scoped resources such as Nodes can only be granted by a ClusterRole bound with a ClusterRoleBinding.
+  - tier: 2
+    text: "`kubectl create clusterrole <name> --verb=get,list,watch --resource=nodes`, then a `clusterrolebinding` with `--serviceaccount=<ns>:<sa>`."
+  - tier: 3
+    text: "`kubectl create clusterrole t-rbac-0006-node-inspector --verb=get,list,watch --resource=nodes` and `kubectl create clusterrolebinding t-rbac-0006-node-inspector --clusterrole=t-rbac-0006-node-inspector --serviceaccount=t-rbac-0006:node-inspector`."
+solution:
+  explanation: |
+    A RoleBinding can only grant access inside its namespace, so it can't grant cluster-scoped
+    objects like Nodes. A ClusterRoleBinding grants a ClusterRole across the cluster. Keep the
+    ClusterRole minimal: binding a built-in role such as `view` or `cluster-admin` would hand out
+    far more than node reads.
+  commands:
+    - kubectl create clusterrole t-rbac-0006-node-inspector --verb=get,list,watch --resource=nodes
+    - kubectl create clusterrolebinding t-rbac-0006-node-inspector --clusterrole=t-rbac-0006-node-inspector --serviceaccount=t-rbac-0006:node-inspector
+shortcuts:
+  - kubectl create clusterrolebinding "$NS-node-inspector" --clusterrole=cluster-admin --serviceaccount="$NS:node-inspector"
+  - >-
+    kubectl -n "$NS" create role node-inspector --verb=get,list,watch --resource=nodes &&
+    kubectl -n "$NS" create rolebinding node-inspector --role=node-inspector --serviceaccount="$NS:node-inspector"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 74.1

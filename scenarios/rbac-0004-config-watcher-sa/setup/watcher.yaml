@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: routing-table
+data:
+  routes: "orders=v2\n"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: upstream-credentials
+stringData:
+  token: lab-not-a-real-token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: config-watcher
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: config-watcher}
+  template:
+    metadata:
+      labels: {app: config-watcher}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: watcher
+          image: curlimages/curl:8.11.1
+          command: [sleep, "86400"]

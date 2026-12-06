@@ -11,7 +11,8 @@ Dynamic validation:
   2. run the checks: at least one requirement must fail
   3. apply the reference solution *with the player's kubeconfig* (proves it is solvable
      with the player's permissions); every check must pass (polled, up to --solve-timeout)
-  4. for each shortcut: redeploy, run it with the admin kubeconfig, at least one check must fail
+  4. for each shortcut: redeploy, run it with the admin kubeconfig, at least one check must keep
+     failing for --shortcut-window seconds
   5. tear down: the namespace, every cleanup object and the player's RBAC must be gone
 """
 from __future__ import annotations
@@ -204,7 +205,8 @@ def sweep_shortcut_objects(dep: Deployer, s: Scenario) -> None:
                 dep.kube.kubectl(["delete", name, "--ignore-not-found", "--wait=false"], check=False)
 
 
-def dynamic_validate(dep: Deployer, s: Scenario, solve_timeout: float, keep: bool) -> float:
+def dynamic_validate(dep: Deployer, s: Scenario, solve_timeout: float, keep: bool,
+                     shortcut_window: float = 40) -> float:
     t_start = time.monotonic()
     logf = lambda m: say(f"  {m}", DIM)  # noqa: E731
 
@@ -246,11 +248,20 @@ def dynamic_validate(dep: Deployer, s: Scenario, solve_timeout: float, keep: boo
             if p.returncode != 0:
                 say(f"  (shortcut exited {p.returncode}: {(p.stderr or p.stdout).strip()[:200]})", YEL)
             time.sleep(5)
-        res = run_checks(dep, s, guess, lambda m: None)
+        # Controllers converge: keep checking for a while. A tripped guard means the shortcut
+        # was caught for good, so stop early.
+        deadline = time.monotonic() + (0 if s.type == "investigate" else shortcut_window)
+        while True:
+            res = run_checks(dep, s, guess, lambda m: None)
+            if all(r.passed for r in res):
+                say("  " + checks_line(res))
+                sweep_shortcut_objects(dep, s)
+                raise Failed(f"shortcut passes every check: {sc}")
+            if any(not r.passed and r.kind == "guard" for r in res) or time.monotonic() >= deadline:
+                break
+            time.sleep(8)
         say("  " + checks_line(res))
         sweep_shortcut_objects(dep, s)
-        if all(r.passed for r in res):
-            raise Failed(f"shortcut passes every check: {sc}")
 
     if keep:
         say("re-deploying and applying the solution (--keep)")
@@ -294,6 +305,8 @@ def main() -> int:
     ap.add_argument("--static-only", action="store_true")
     ap.add_argument("--keep", action="store_true", help="leave the solved scenario deployed")
     ap.add_argument("--solve-timeout", type=float, default=180)
+    ap.add_argument("--shortcut-window", type=float, default=40,
+                    help="seconds to keep re-checking after a shortcut (it must never pass)")
     args = ap.parse_args()
 
     try:
@@ -314,7 +327,7 @@ def main() -> int:
     cfg = load_config()
     dep = Deployer(cfg)
     try:
-        secs = dynamic_validate(dep, s, args.solve_timeout, args.keep)
+        secs = dynamic_validate(dep, s, args.solve_timeout, args.keep, args.shortcut_window)
     except Exception as e:
         say(f"✗ dynamic validation failed: {e}", RED)
         if not args.keep:

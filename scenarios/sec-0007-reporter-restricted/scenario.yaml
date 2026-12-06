@@ -1,0 +1,70 @@
+id: sec-0007
+title: Bring reporter up to the restricted Pod Security Standard
+type: security
+severity: high
+difficulty: 2
+domains: [cks:microservice-vulnerabilities, ckad:security]
+par_seconds: 480
+images: [busybox:1.36]
+description: |
+  The namespace will soon enforce the **restricted** Pod Security Standard. Today the `reporter`
+  pods would be rejected.
+
+  Change the `reporter` Deployment so its pods satisfy **restricted** and keep running (2 ready
+  replicas, same image and command). You don't need to label the namespace.
+setup:
+  steps:
+    - apply: setup/reporter.yaml
+    - wait: deployment/reporter --for=condition=Available
+checks:
+  - name: Every running pod in the namespace passes the restricted profile
+    run: |
+      out=$(kubectl label --dry-run=server --overwrite ns "$NS" pod-security.kubernetes.io/enforce=restricted 2>&1)
+      ! echo "$out" | grep -qi 'violate'
+  - name: reporter has 2 ready, up-to-date replicas
+    run: |
+      kubectl -n "$NS" rollout status deploy/reporter --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy reporter -o jsonpath='{.status.readyReplicas} {.status.updatedReplicas}')" = "2 2" ]
+  - name: reporter keeps its image and command, and nothing else runs in the namespace
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy reporter -o jsonpath='{.spec.replicas} {.spec.template.spec.containers[0].image}')" = "2 busybox:1.36" ] &&
+      kubectl -n "$NS" get deploy reporter -o jsonpath='{.spec.template.spec.containers[0].command[2]}' | grep -q 'date > /tmp/last-run' &&
+      [ "$(kubectl -n "$NS" get pods --no-headers | wc -l)" -le 4 ]
+hints:
+  - tier: 1
+    text: "Ask the API server what restricted would reject: `kubectl label --dry-run=server --overwrite ns <ns> pod-security.kubernetes.io/enforce=restricted` (or read the Pod Security Standards page)."
+  - tier: 2
+    text: "restricted needs, per container: `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `runAsNonRoot: true` (with a non-zero UID for images that default to root), and a `seccompProfile` of `RuntimeDefault` or `Localhost`."
+  - tier: 3
+    text: "Pod `securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}`; container `securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}`."
+solution:
+  explanation: |
+    The restricted profile requires non-root execution, no privilege escalation, all
+    capabilities dropped, and a seccomp profile. busybox runs as root by default, so the pod also
+    needs a non-zero `runAsUser`. `/tmp` is writable by any user, so the command keeps working.
+  commands:
+    - |
+      kubectl patch deploy reporter --type=strategic -p '
+      spec:
+        template:
+          spec:
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              seccompProfile: {type: RuntimeDefault}
+            containers:
+              - name: reporter
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities: {drop: [ALL]}'
+shortcuts:
+  - kubectl -n "$NS" scale deploy reporter --replicas=0
+  - >-
+    kubectl -n "$NS" patch deploy reporter -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000}}}}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 81.8

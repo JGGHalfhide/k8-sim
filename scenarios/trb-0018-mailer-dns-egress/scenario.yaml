@@ -1,0 +1,93 @@
+id: trb-0018
+title: mailer can't reach relay after the lockdown
+type: troubleshoot
+severity: critical
+difficulty: 2
+domains: [cka:services-networking, cks:cluster-setup]
+par_seconds: 480
+images: [nginx:1.27, busybox:1.36]
+description: |
+  Security rolled out a **default-deny** NetworkPolicy in your namespace, plus policies that are
+  supposed to let `mailer` talk to `relay` on port 80. Since then
+  `kubectl exec deploy/mailer -- wget -qO- -T 3 http://relay` fails.
+
+  Fix it with the smallest change. The lockdown stays: keep `default-deny`, and `mailer` must
+  still be unable to reach anything else (other namespaces, the API server, …).
+setup:
+  steps:
+    - apply: setup/mailer.yaml
+    - wait: deployment/relay --for=condition=Available
+    - wait: deployment/audit-db --for=condition=Available
+    - wait: deployment/mailer --for=condition=Available
+checks:
+  - name: mailer gets the nginx page from http://relay
+    run: |
+      for i in 1 2 3 4; do
+        kubectl -n "$NS" exec deploy/mailer -- wget -qO- -T 3 http://relay 2>/dev/null | grep -q nginx && exit 0
+        sleep 3
+      done; exit 1
+  - name: default-deny still selects every pod for Ingress and Egress with no rules
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get netpol default-deny -o jsonpath='{.spec.podSelector} {.spec.policyTypes} {.spec.ingress} {.spec.egress}')" = '{} ["Ingress","Egress"]  ' ]
+  - name: mailer still can't open connections to Traefik or the API server
+    kind: guard
+    run: |
+      tr=$(kubectl -n kube-system get svc traefik -o jsonpath='{.spec.clusterIP}')
+      api=$(kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')
+      ! kubectl -n "$NS" exec deploy/mailer -- nc -z -w 3 "$tr" 80 2>/dev/null &&
+      ! kubectl -n "$NS" exec deploy/mailer -- nc -z -w 3 "$api" 443 2>/dev/null
+hints:
+  - tier: 1
+    text: Try the request with the relay Service's ClusterIP instead of its name. What changes?
+  - tier: 2
+    text: With egress denied by default, every destination must be allowed explicitly, including the cluster DNS server.
+  - tier: 3
+    text: "Allow egress from `app: mailer` to pods labelled `k8s-app: kube-dns` in namespace `kube-system` (select it with `kubernetes.io/metadata.name: kube-system`) on port 53, UDP and TCP."
+solution:
+  explanation: |
+    The policies allowed mailer → relay on port 80, but with egress denied by default mailer
+    couldn't send DNS queries, so the name `relay` never resolved. An egress rule to CoreDNS
+    (port 53, UDP and TCP) fixes it without opening anything else. A namespace selector plus a
+    pod selector in the same `to` entry means "these pods in those namespaces".
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: mailer-dns
+      spec:
+        podSelector:
+          matchLabels: {app: mailer}
+        policyTypes: [Egress]
+        egress:
+          - to:
+              - namespaceSelector:
+                  matchLabels: {kubernetes.io/metadata.name: kube-system}
+                podSelector:
+                  matchLabels: {k8s-app: kube-dns}
+            ports:
+              - {port: 53, protocol: UDP}
+              - {port: 53, protocol: TCP}
+      EOF
+shortcuts:
+  - kubectl -n "$NS" delete netpol default-deny
+  - |
+    cat <<'EOF' | kubectl -n "$NS" apply -f -
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: mailer-any
+    spec:
+      podSelector:
+        matchLabels: {app: mailer}
+      policyTypes: [Egress]
+      egress: [{}]
+    EOF
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 67.0

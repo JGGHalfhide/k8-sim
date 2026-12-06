@@ -1,0 +1,77 @@
+id: sec-0015
+title: Run the brochure site without root
+type: security
+severity: medium
+difficulty: 2
+domains: [cks:microservice-vulnerabilities, ckad:security]
+par_seconds: 600
+images: [nginx:1.27, busybox:1.36, nginxinc/nginx-unprivileged:1.27-alpine]
+description: |
+  Policy: web servers must not run as root. `brochure` uses the stock `nginx:1.27` image, whose
+  master process runs as root and binds port 80.
+
+  Switch `brochure` to the approved image **`nginxinc/nginx-unprivileged:1.27-alpine`** (listens on
+  **8080**, runs as UID 101) and enforce it in the pod spec with **`runAsNonRoot: true`**. The site
+  content still comes from ConfigMap `brochure-content`, and `http://brochure` (port 80) must keep
+  working for the `client` pod. Both replicas must be ready.
+setup:
+  steps:
+    - apply: setup/brochure.yaml
+    - wait: deployment/brochure --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: brochure runs nginx-unprivileged as a non-root UID with runAsNonRoot enforced
+    run: |
+      kubectl -n "$NS" rollout status deploy/brochure --timeout=60s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy brochure -o jsonpath='{.spec.template.spec.containers[0].image}')" = nginxinc/nginx-unprivileged:1.27-alpine ] &&
+      kubectl -n "$NS" get deploy brochure -o jsonpath='{.spec.template.spec.securityContext.runAsNonRoot} {.spec.template.spec.containers[0].securityContext.runAsNonRoot}' | grep -qw true &&
+      [ "$(kubectl -n "$NS" exec deploy/brochure -- id -u)" != 0 ] &&
+      [ "$(kubectl -n "$NS" get deploy brochure -o jsonpath='{.status.readyReplicas}')" = 2 ]
+  - name: client gets the brochure page from http://brochure
+    run: |
+      for i in 1 2 3 4; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 http://brochure 2>/dev/null | grep -qx brochure && exit 0
+        sleep 2
+      done; exit 1
+  - name: Content still comes from ConfigMap brochure-content and the Service stays on port 80
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy brochure -o jsonpath='{.spec.template.spec.volumes[*].configMap.name}')" = brochure-content ] &&
+      [ "$(kubectl -n "$NS" get svc brochure -o jsonpath='{.spec.ports[0].port}')" = 80 ] &&
+      [ "$(kubectl -n "$NS" get cm brochure-content -o jsonpath='{.data.index\.html}')" = brochure ]
+hints:
+  - tier: 1
+    text: Three things change together. The image, the port the container listens on, and what the Service forwards to.
+  - tier: 2
+    text: "`runAsNonRoot: true` makes the kubelet refuse to start a container whose user is root. The Service's `targetPort` must follow the container to 8080."
+  - tier: 3
+    text: "`kubectl set image deploy/brochure web=nginxinc/nginx-unprivileged:1.27-alpine`, set the containerPort to 8080, patch the pod `securityContext: {runAsNonRoot: true}`, and patch the Service `targetPort: 8080`."
+solution:
+  explanation: |
+    The unprivileged nginx image runs everything as UID 101 and listens on 8080, because
+    non-root processes can't bind ports below 1024. `runAsNonRoot: true` makes the kubelet check
+    the image's user and refuse root. The Service keeps port 80 for clients and only its
+    `targetPort` changes.
+  commands:
+    - |
+      kubectl patch deploy brochure --type=strategic -p '
+      spec:
+        template:
+          spec:
+            securityContext: {runAsNonRoot: true}
+            containers:
+              - name: web
+                image: nginxinc/nginx-unprivileged:1.27-alpine
+                ports: [{containerPort: 8080}]'
+    - kubectl patch svc brochure -p '{"spec":{"ports":[{"port":80,"targetPort":8080}]}}'
+shortcuts:
+  - kubectl -n "$NS" patch deploy brochure -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":101}}}}}'
+  - >-
+    kubectl -n "$NS" set image deploy/brochure web=nginxinc/nginx-unprivileged:1.27-alpine &&
+    kubectl -n "$NS" patch svc brochure -p '{"spec":{"ports":[{"port":80,"targetPort":8080}]}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 162.2

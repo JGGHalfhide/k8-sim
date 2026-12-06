@@ -1,0 +1,58 @@
+id: trb-0021
+title: indexer-v2 is OOMKilled but sets no limit
+type: troubleshoot
+severity: medium
+difficulty: 2
+domains: [cka:troubleshooting, ckad:configuration]
+par_seconds: 420
+images: [busybox:1.36]
+description: |
+  `indexer-v2` keeps getting **OOMKilled**, yet its Deployment doesn't set any memory limit. It
+  needs about **64Mi** to load its index.
+
+  Get it running and ready. The namespace's defaults are owned by the platform team: don't change
+  or remove them. Don't change what the container does.
+setup:
+  steps:
+    - apply: setup/indexer.yaml
+checks:
+  - name: indexer-v2 is ready and its current container hasn't restarted
+    run: |
+      [ "$(kubectl -n "$NS" get deploy indexer-v2 -o jsonpath='{.status.readyReplicas} {.status.updatedReplicas}')" = "1 1" ] &&
+      [ "$(kubectl -n "$NS" get pods -l app=indexer-v2 --field-selector=status.phase=Running -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')" = 0 ]
+  - name: The Deployment sets its own memory limit of at least 64Mi
+    run: |
+      lim=$(kubectl -n "$NS" get deploy indexer-v2 -o jsonpath='{.spec.template.spec.containers[0].resources.limits.memory}')
+      [ -n "$lim" ] && python3 -Ic "
+      import sys; v='$lim'; u={'Ki':2**10,'Mi':2**20,'Gi':2**30,'K':1e3,'M':1e6,'G':1e9}
+      n=next((float(v[:-len(k)])*m for k,m in u.items() if v.endswith(k)), None) or float(v)
+      sys.exit(0 if n >= 64*2**20 else 1)"
+  - name: LimitRange defaults and the container command are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get limitrange defaults -o jsonpath='{.spec.limits[0].default.memory} {.spec.limits[0].defaultRequest.memory}')" = "24Mi 16Mi" ] &&
+      kubectl -n "$NS" get deploy indexer-v2 -o jsonpath='{.spec.template.spec.containers[0].command[2]}' | grep -q 'head -c 30000000'
+hints:
+  - tier: 1
+    text: "Compare the Deployment's pod template with an actual pod: `kubectl get pod <pod> -o jsonpath='{.spec.containers[0].resources}'`."
+  - tier: 2
+    text: A LimitRange in the namespace fills in default requests and limits for containers that don't set their own.
+  - tier: 3
+    text: "`kubectl set resources deploy/indexer-v2 --requests=memory=64Mi --limits=memory=96Mi`"
+solution:
+  explanation: |
+    The pod template sets no resources, so the LimitRange admission plugin injected its defaults
+    (24Mi limit) into every pod. 30 MB of index doesn't fit and the kernel OOM-kills the
+    container. Setting explicit requests/limits on the container overrides the defaults, while
+    the LimitRange stays in place for everything else.
+  commands:
+    - kubectl set resources deploy/indexer-v2 --requests=memory=64Mi --limits=memory=96Mi
+shortcuts:
+  - kubectl -n "$NS" delete limitrange defaults && kubectl -n "$NS" rollout restart deploy/indexer-v2
+  - "kubectl -n \"$NS\" patch deploy indexer-v2 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/command/2\",\"value\":\"touch /tmp/ready; exec sleep 86400\"}]'"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 38.3

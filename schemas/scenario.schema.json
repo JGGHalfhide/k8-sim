@@ -80,7 +80,7 @@
       }
     },
     "shortcuts": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-    "cleanup": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9.]+/[a-z0-9.${}_-]+$"}},
+    "cleanup": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9.]+/[a-zA-Z0-9.${}_-]+$"}},
     "validation": {
       "type": "object",
       "properties": {

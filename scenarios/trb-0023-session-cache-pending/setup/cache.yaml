@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: session-cache
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: session-cache}
+  template:
+    metadata:
+      labels: {app: session-cache}
+    spec:
+      # Must run on ktl-agent2, which has the fast local disk.
+      nodeSelector:
+        kubernetes.io/hostname: ktl-agent-2
+      containers:
+        - name: cache
+          image: nginx:1.27

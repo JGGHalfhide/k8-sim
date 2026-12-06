@@ -1,0 +1,143 @@
+id: sec-0009
+title: Reject Deployments without a team label
+type: security
+severity: medium
+difficulty: 3
+domains: [cks:cluster-setup, cks:supply-chain-security, cka:cluster-architecture]
+par_seconds: 900
+images: [nginx:1.27]
+player_access:
+  cluster:
+    - apiGroups: [admissionregistration.k8s.io]
+      resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+      verbs: [create]
+    - apiGroups: [admissionregistration.k8s.io]
+      resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+      resourceNames: ["${NS}-require-team"]
+      verbs: [get, update, patch, delete]
+description: |
+  Cost reports need an owner on every workload. In **your namespace only**, the API server must
+  **reject** any Deployment created or updated without a non-empty **`team`** label on the
+  Deployment itself.
+
+  Use the built-in admission control: a **ValidatingAdmissionPolicy** and a binding, both named
+  **`t-sec-0009-require-team`** (you may create objects with that name). Other namespaces must
+  not be affected.
+setup:
+  steps:
+    - apply: setup/ledger.yaml
+    - wait: deployment/ledger --for=condition=Available
+cleanup:
+  - validatingadmissionpolicybinding/${NS}-require-team
+  - validatingadmissionpolicy/${NS}-require-team
+checks:
+  - name: A Deployment without a team label is rejected in your namespace
+    run: |
+      out=$(kubectl -n "$NS" create deployment probe-unlabelled --image=nginx:1.27 --dry-run=server -o name 2>&1)
+      [ $? -ne 0 ] && echo "$out" | grep -qi 'denied\|forbidden\|invalid'
+  - name: A Deployment with team=x is admitted in your namespace
+    run: |
+      kubectl -n "$NS" create deployment probe-labelled --image=nginx:1.27 --dry-run=client -o yaml |
+        sed 's/^  labels:/  labels:\n    team: x/' | kubectl -n "$NS" create --dry-run=server -f - >/dev/null
+  - name: Other namespaces still accept unlabelled Deployments
+    kind: guard
+    run: kubectl -n default create deployment probe-unlabelled --image=nginx:1.27 --dry-run=server -o name >/dev/null
+hints:
+  - tier: 1
+    text: A ValidatingAdmissionPolicy holds CEL expressions; a ValidatingAdmissionPolicyBinding decides where it applies and what happens on failure.
+  - tier: 2
+    text: "Match `apps/v1 deployments` on CREATE and UPDATE. In the binding use `validationActions: [Deny]` and a `namespaceSelector` on the `kubernetes.io/metadata.name` label."
+  - tier: 3
+    text: "Validation expression: `has(object.metadata.labels) && 'team' in object.metadata.labels && object.metadata.labels['team'] != ''`."
+solution:
+  explanation: |
+    ValidatingAdmissionPolicy runs CEL inside the API server, with no webhook to deploy. The
+    policy says *what* to check; the binding says *where* (here, a namespaceSelector on the
+    automatic `kubernetes.io/metadata.name` label) and *how* (`Deny`, `Warn` or `Audit`).
+    Existing Deployments are only checked when they are next updated.
+  commands:
+    - |
+      cat <<'EOF' | kubectl apply -f -
+      apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicy
+      metadata:
+        name: t-sec-0009-require-team
+      spec:
+        failurePolicy: Fail
+        matchConstraints:
+          resourceRules:
+            - apiGroups: [apps]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [deployments]
+        validations:
+          - expression: "has(object.metadata.labels) && 'team' in object.metadata.labels && object.metadata.labels['team'] != ''"
+            message: Deployments must have a non-empty team label
+      ---
+      apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicyBinding
+      metadata:
+        name: t-sec-0009-require-team
+      spec:
+        policyName: t-sec-0009-require-team
+        validationActions: [Deny]
+        matchResources:
+          namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: t-sec-0009}
+      EOF
+shortcuts:
+  - |
+    cat <<EOF | kubectl apply -f -
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: $NS-require-team
+    spec:
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments]}
+      validations:
+        - expression: "has(object.metadata.labels) && 'team' in object.metadata.labels"
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: $NS-require-team
+    spec:
+      policyName: $NS-require-team
+      validationActions: [Deny]
+      matchResources:
+        namespaceSelector:
+          matchExpressions:
+            - {key: kubernetes.io/metadata.name, operator: In, values: [$NS, default]}
+    EOF
+  - |
+    cat <<EOF | kubectl apply -f -
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: $NS-require-team
+    spec:
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments]}
+      validations:
+        - expression: "has(object.metadata.labels) && 'team' in object.metadata.labels"
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: $NS-require-team
+    spec:
+      policyName: $NS-require-team
+      validationActions: [Warn]
+      matchResources:
+        namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: $NS}
+    EOF
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 79.8

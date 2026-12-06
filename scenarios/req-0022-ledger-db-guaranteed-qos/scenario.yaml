@@ -1,0 +1,52 @@
+id: req-0022
+title: Make ledger-db the last pod to be evicted
+type: request
+severity: medium
+difficulty: 1
+domains: [ckad:configuration, cka:workloads-scheduling]
+par_seconds: 300
+images: [nginx:1.27, busybox:1.36]
+description: |
+  When a node runs short of memory, `ledger-db` must be among the **last** pods the kubelet
+  evicts. Give its pods the **Guaranteed** QoS class.
+
+  Keep both containers (`db` and `exporter`) and their current requests (db: 250m CPU / 256Mi,
+  exporter: 50m / 32Mi).
+setup:
+  steps:
+    - apply: setup/db.yaml
+    - wait: deployment/ledger-db --for=condition=Available
+checks:
+  - name: The running ledger-db pod has QoS class Guaranteed
+    run: |
+      kubectl -n "$NS" rollout status deploy/ledger-db --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get pods -l app=ledger-db --field-selector=status.phase=Running -o jsonpath='{.items[*].status.qosClass}')" = Guaranteed ]
+  - name: Both containers keep their requests
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy ledger-db -o jsonpath='{range .spec.template.spec.containers[*]}{.name}={.resources.requests.cpu}/{.resources.requests.memory} {end}')" = "db=250m/256Mi exporter=50m/32Mi " ]
+hints:
+  - tier: 1
+    text: "The QoS class is derived from requests and limits: `kubectl get pod <pod> -o jsonpath='{.status.qosClass}'`."
+  - tier: 2
+    text: Guaranteed requires **every** container to have CPU and memory limits equal to its requests.
+  - tier: 3
+    text: "`kubectl set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi` and `kubectl set resources deploy/ledger-db -c exporter --limits=cpu=50m,memory=32Mi`"
+solution:
+  explanation: |
+    Pods are Guaranteed when every container has CPU and memory limits equal to its requests,
+    Burstable when at least one request or limit is set, and BestEffort otherwise. Under memory
+    pressure the kubelet evicts BestEffort first, then Burstable pods exceeding their requests,
+    and Guaranteed last.
+  commands:
+    - kubectl set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi
+    - kubectl set resources deploy/ledger-db -c exporter --limits=cpu=50m,memory=32Mi
+shortcuts:
+  - kubectl -n "$NS" set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi
+  - "kubectl -n \"$NS\" patch deploy ledger-db --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/1\"}]' && kubectl -n \"$NS\" set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi"
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 76.0

@@ -1,0 +1,54 @@
+id: chg-0008
+title: Upgrade ledger-writer without two writers
+type: change
+severity: high
+difficulty: 1
+domains: [ckad:deployment, cka:workloads-scheduling]
+par_seconds: 300
+images: [nginx:1.27, nginx:1.27-alpine]
+description: |
+  `ledger-writer` holds an exclusive lock on the ledger: **two pods must never run at the same
+  time**, not even briefly during an upgrade. Today its Deployment uses the default rolling
+  update, which starts the new pod before stopping the old one.
+
+  Make every future rollout stop the old pod first, then upgrade it to `nginx:1.27-alpine`.
+setup:
+  steps:
+    - apply: setup/writer.yaml
+    - wait: deployment/ledger-writer --for=condition=Available
+checks:
+  - name: ledger-writer uses the Recreate strategy
+    run: '[ "$(kubectl -n "$NS" get deploy ledger-writer -o jsonpath="{.spec.strategy.type}")" = Recreate ]'
+  - name: ledger-writer runs nginx:1.27-alpine, 1 ready replica
+    run: |
+      kubectl -n "$NS" rollout status deploy/ledger-writer --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy ledger-writer -o jsonpath='{.spec.template.spec.containers[0].image} {.status.readyReplicas}')" = "nginx:1.27-alpine 1" ]
+  - name: ledger-writer keeps 1 replica
+    kind: guard
+    run: '[ "$(kubectl -n "$NS" get deploy ledger-writer -o jsonpath="{.spec.replicas}")" = 1 ]'
+hints:
+  - tier: 1
+    text: Deployments have two update strategies.
+  - tier: 2
+    text: "`Recreate` terminates all old pods before creating new ones. Switching to it also means removing the `rollingUpdate` parameters."
+  - tier: 3
+    text: "`kubectl patch deploy ledger-writer -p '{\"spec\":{\"strategy\":{\"type\":\"Recreate\",\"rollingUpdate\":null}}}'`, then `kubectl set image deploy/ledger-writer writer=nginx:1.27-alpine`."
+solution:
+  explanation: |
+    `RollingUpdate` (even with `maxUnavailable: 1, maxSurge: 0` there's a window during pod
+    termination) is the wrong tool for a singleton that needs exclusivity. `Recreate` scales the
+    old ReplicaSet to zero and waits for its pods to terminate before starting the new one, at
+    the cost of a short outage. Change the strategy first, then the image, so the upgrade itself
+    already uses Recreate.
+  commands:
+    - kubectl patch deploy ledger-writer -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+    - kubectl set image deploy/ledger-writer writer=nginx:1.27-alpine
+shortcuts:
+  - kubectl -n "$NS" set image deploy/ledger-writer writer=nginx:1.27-alpine
+  - kubectl -n "$NS" patch deploy ledger-writer -p '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":0,"maxUnavailable":1}}}}' && kubectl -n "$NS" set image deploy/ledger-writer writer=nginx:1.27-alpine
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 116.2

@@ -1,0 +1,50 @@
+id: inv-0008
+title: Which gateway container keeps crashing?
+type: investigate
+severity: medium
+difficulty: 1
+domains: [ckad:observability, cka:troubleshooting]
+par_seconds: 180
+images: [busybox:1.36]
+description: |
+  Pod `gateway` has three containers and its RESTARTS count keeps climbing.
+
+  Which **container** is the one that keeps crashing?
+answer:
+  prompt: container name
+setup:
+  steps:
+    - run: setup/gateway.sh
+checks:
+  - name: Answer is the crashing container
+    run: |
+      want=$(kubectl -n "$NS" get pod gateway -o jsonpath='{range .spec.containers[*]}{.name}{" "}{.command[2]}{"\n"}{end}' | grep 'exit 1' | cut -d' ' -f1)
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -d '[:space:]')" = "$want" ]
+  - name: Pod gateway still exists
+    kind: guard
+    run: kubectl -n "$NS" get pod gateway >/dev/null
+hints:
+  - tier: 1
+    text: "`kubectl describe pod gateway` lists every container with its own state and restart count."
+  - tier: 2
+    text: "`kubectl get pod gateway -o jsonpath='{range .status.containerStatuses[*]}{.name}{\"\\t\"}{.restartCount}{\"\\n\"}{end}'`"
+  - tier: 3
+    text: The container whose restartCount isn't 0 (and whose `lastState.terminated.exitCode` is 1).
+solution:
+  explanation: |
+    RESTARTS in `kubectl get pods` is the sum over all containers. `containerStatuses` (or
+    `kubectl describe`) breaks it down per container, including `lastState.terminated` with exit
+    code and reason. `kubectl logs gateway -c <name> --previous` shows the crashed run's output.
+  commands:
+    - kubectl get pod gateway -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.restartCount}{"\n"}{end}'
+  answer: |
+    kubectl -n "$NS" get pod gateway -o jsonpath='{range .spec.containers[*]}{.name}{" "}{.command[2]}{"\n"}{end}' | grep 'exit 1' | cut -d' ' -f1
+shortcuts:
+  - kubectl -n "$NS" get pod gateway -o jsonpath='{range .spec.containers[*]}{.name}{" "}{.command[2]}{"\n"}{end}' | grep -v 'exit 1' | head -1 | cut -d' ' -f1
+  - echo gateway
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 19.0
