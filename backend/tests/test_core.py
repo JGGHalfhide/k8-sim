@@ -227,10 +227,13 @@ def test_no_repeat_within_recent_shifts(lab):
 
 
 def test_investigate_requires_answer(lab):
-    lab.new_shift(6, random.Random(0))
-    inv = next((t for t in lab.state()["tickets"] if t["type"] == "investigate"), None)
-    if inv is None:
-        pytest.skip("no investigate ticket in this shift")
+    lab.cfg.raw["queue"]["no_repeat_shifts"] = 0
+    for seed in range(50):
+        lab.new_shift(6, random.Random(seed))
+        inv = next((t for t in lab.state()["tickets"] if t["type"] == "investigate"), None)
+        if inv:
+            break
+    assert inv, "no shift with an investigate ticket"
     lab.start(inv["ticket_id"])
     with pytest.raises(LabError):
         lab.resolve(inv["ticket_id"], "")
@@ -323,3 +326,67 @@ def test_repo_docs_links_are_allowed_hosts():
     for s in load_all(REPO / "scenarios").values():
         for d in s.docs:
             assert pat.match(d["url"]), (s.id, d["url"])
+
+
+# ---------------------------------------------------------------------------- unseen-first draw
+def test_play_weights():
+    from app.queue import play_weights
+    hist = {"a": {"plays": 1, "struggled": False}, "b": {"plays": 2, "struggled": True},
+            "c": {"plays": 1, "struggled": True}}
+    w = play_weights(hist, ["a", "b", "c", "d"], {"seen_penalty": 0.1, "replay_struggled": 2})
+    assert w["d"] == 1 and abs(w["a"] - 0.1) < 1e-9 and abs(w["c"] - 0.2) < 1e-9 and abs(w["b"] - 0.02) < 1e-9
+    # Relative to the least-played: once everything has 1 play, 1 play is the new baseline.
+    w = play_weights({"a": {"plays": 1}, "b": {"plays": 1}}, ["a", "b"], {})
+    assert w == {"a": 1.0, "b": 1.0}
+    w = play_weights(hist, ["a", "d"], {"prefer_unseen": False, "replay_struggled": 1})
+    assert w == {"a": 1.0, "d": 1.0}
+
+
+def _shifts_to_cover(weighted: bool, seed: int) -> int:
+    from app.queue import play_weights
+    types = ["request", "troubleshoot", "security", "change", "rbac", "investigate"]
+    p = [fake(i, types[i % 6], [1, 2, 1, 2, 3][i % 5], ["critical", "high", "medium", "low"][i % 4])
+         for i in range(100)]
+    rng, hist, recent, seen = random.Random(seed), {}, [], set()
+    for n in range(1, 400):
+        w = play_weights(hist, [s.id for s in p], {}) if weighted else None
+        pick = generate_shift(p, 7, set().union(*recent), {}, rng, weights=w)
+        for s in pick:
+            hist.setdefault(s.id, {"plays": 0, "struggled": False})["plays"] += 1
+            seen.add(s.id)
+        recent = (recent + [{s.id for s in pick}])[-3:]
+        if len(seen) == len(p):
+            return n
+    return 400
+
+
+def test_prefer_unseen_covers_pool_quickly():
+    # 100 scenarios, 7 per shift: 15 shifts is the floor. Uniform draws need ~70.
+    assert max(_shifts_to_cover(True, s) for s in range(5)) <= 22
+    assert min(_shifts_to_cover(False, s) for s in range(5)) > 30
+
+
+def test_replay_struggled_is_favoured(lab):
+    # Everything played once; one scenario forfeited last time. It should come back far more often.
+    hist = {sid: {"plays": 1, "struggled": sid == "tro-0001"} for sid in lab.scenarios}
+    from app.queue import play_weights
+    w = play_weights(hist, list(lab.scenarios), {"replay_struggled": 5})
+    pool = lab.pool()
+    hits = sum("tro-0001" in {s.id for s in generate_shift(pool, 6, set(), {}, random.Random(i), weights=w)}
+               for i in range(200))
+    assert hits > 0.7 * 200
+
+
+def test_new_shift_uses_history_and_stats_coverage(lab):
+    lab.new_shift(6, random.Random(0))
+    first = [t["scenario_id"] for t in lab.state()["tickets"]]
+    for t in lab.state()["tickets"]:
+        lab.quit(t["ticket_id"])
+    assert set(lab.play_history()) == set(first)
+    assert all(h["struggled"] for h in lab.play_history().values())
+    assert lab.stats()["coverage"] == {"seen": 6, "pool": 12}
+    # With no_repeat_shifts 0 the window doesn't help: only the weighting keeps the 6 others first.
+    lab.cfg.raw["queue"]["no_repeat_shifts"] = 0
+    lab.new_shift(6, random.Random(1))
+    second = [t["scenario_id"] for t in lab.state()["tickets"]]
+    assert len(set(second) & set(first)) <= 1

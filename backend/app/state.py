@@ -20,7 +20,7 @@ from . import scoring
 from .checker import all_passed, run_checks
 from .config import Config
 from .deploy import Deployer, DeployError
-from .queue import generate_shift
+from .queue import generate_shift, play_weights
 from .scenarios import Scenario, load_all
 
 log = logging.getLogger("ktl.state")
@@ -173,13 +173,27 @@ class Lab:
                 for sid in recent_shift_ids
                 for r in self._q("SELECT scenario_id FROM tickets WHERE shift_id=?", sid)
             }
-            picks = generate_shift(self.pool(), size or int(q.get("default_size", 7)), recent, q, rng)
+            pool = self.pool()
+            weights = play_weights(self.play_history(), [s.id for s in pool], q)
+            picks = generate_shift(pool, size or int(q.get("default_size", 7)), recent, q, rng,
+                                   weights=weights)
             now = time.time()
             self._x("UPDATE shifts SET closed_at=? WHERE closed_at IS NULL", now)
             shift_id = self._x("INSERT INTO shifts (created_at) VALUES (?)", now)
             for i, s in enumerate(picks):
                 self._x("INSERT INTO tickets (shift_id, scenario_id, position) VALUES (?,?,?)", shift_id, s.id, i)
             return shift_id
+
+    def play_history(self) -> dict[str, dict[str, Any]]:
+        """Per scenario: how often you finished it, and whether the latest play was a struggle
+        (forfeited or needed hints). Tickets left open never count as played."""
+        out: dict[str, dict[str, Any]] = {}
+        for r in self._q("SELECT scenario_id, state, hints_revealed FROM tickets WHERE state IN (?, ?) "
+                         "ORDER BY ended_at, id", RESOLVED, FORFEITED):
+            h = out.setdefault(r["scenario_id"], {"plays": 0, "struggled": False})
+            h["plays"] += 1
+            h["struggled"] = r["state"] == FORFEITED or r["hints_revealed"] > 0
+        return out
 
     # ------------------------------------------------------------------ actions
     def start(self, tid: int) -> None:
@@ -428,6 +442,7 @@ class Lab:
         """
         rows = self._q(
             "SELECT * FROM tickets WHERE state IN (?, ?) ORDER BY id", RESOLVED, FORFEITED)
+        pool = self.pool()
 
         def bucket() -> dict[str, Any]:
             return {"played": 0, "resolved": 0, "forfeited": 0, "points": 0, "possible": 0,
@@ -465,6 +480,8 @@ class Lab:
             "struggled": [x for x in order(by_scenario) if x["forfeited"] or x["hints"]][:10],
             "shifts": self.history(shifts),
             "shift_count": self._q("SELECT COUNT(*) n FROM shifts")[0]["n"],
+            # How much of the current pool you've finished at least once.
+            "coverage": {"seen": len(set(self.play_history()) & {s.id for s in pool}), "pool": len(pool)},
         }
 
 

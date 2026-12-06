@@ -65,6 +65,13 @@ At most 2 tickets are active at once. Each runs in namespace `t-<id>`. Your kube
 `admin` in that namespace, read-only cluster info (nodes, PVs, StorageClasses, metrics…), and
 whatever extra cluster access the ticket needs (e.g. creating a PV).
 
+**Which tickets you get:** each shift is a random draw that never repeats a scenario from your
+last 3 shifts, and favours ones you've finished fewer times (`prefer_unseen`, `seen_penalty`), so
+you see the whole pool in about 17 shifts of 7 instead of ~70 with plain random draws. Scenarios
+you last forfeited or needed hints on come back twice as often (`replay_struggled`). Tickets you
+leave unstarted don't count as played. All in `config.yaml` under `queue`; **Stats** shows how
+much of the pool you've seen.
+
 **Scoring:** base points by difficulty (10/20/40) × severity (low 1.0 … critical 2.0),
 +20% if resolved within par time, −15% per revealed hint (max −45%), and never below 25%.
 All tunable in `config.yaml`. Every shift, ticket and Resolve attempt is kept in SQLite

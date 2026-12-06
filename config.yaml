@@ -40,5 +40,11 @@ queue:
   require_difficulty_1: true
   max_difficulty_3: 2
   no_repeat_shifts: 3
+  # Favour scenarios you've finished fewer times: each extra play multiplies the odds by
+  # seen_penalty (0.03 = ~30x less likely), so the whole pool comes round before repeats.
+  prefer_unseen: true
+  seen_penalty: 0.03
+  # Odds multiplier for scenarios whose latest play was forfeited or needed hints (1 = off).
+  replay_struggled: 2.0
   max_active: 2
   include_unvalidated: false  # dev only: allow scenarios without validation.validated

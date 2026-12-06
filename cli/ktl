@@ -218,7 +218,8 @@ def stats(_args) -> None:
     pct = lambda a, b: f"{round(100 * a / b)}%" if b else "-"  # noqa: E731
     print(f"{C['b']}{s['shift_count']} shifts  {t['points']} pts  {t['resolved']}/{t['played']} resolved{C['x']}"
           f"  {pct(t['points'], t['possible'])} of possible  {pct(t['under_par'], t['resolved'])} under par"
-          f"  {t['hints'] / t['played']:.1f} hints/ticket")
+          f"  {t['hints'] / t['played']:.1f} hints/ticket"
+          f"  {s['coverage']['seen']}/{s['coverage']['pool']} scenarios seen")
     for title, rows in (("By type", s["by_type"]), ("By domain", s["by_domain"])):
         print(f"\n{C['b']}{title}{C['x']}")
         w = max(len(r["key"]) for r in rows)

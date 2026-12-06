@@ -373,6 +373,7 @@ function renderStats(s) {
     [s.shift_count, "Shifts"], [t.points, "Points"], [`${t.resolved}/${t.played}`, "Resolved"],
     [`${pct(t.points, t.possible)}%`, "Of possible points"], [`${pct(t.under_par, t.resolved)}%`, "Under par"],
     [(t.hints / t.played).toFixed(1), "Hints per ticket"],
+    [`${s.coverage.seen}/${s.coverage.pool}`, "Scenarios seen"],
   ];
   const date = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   return `
