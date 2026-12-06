@@ -196,3 +196,35 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-varian
 .bar i { display: block; height: 100%; background: var(--ok); }
 .bar.mid i { background: var(--warn); } .bar.low i { background: var(--bad); }
 .stats .card { overflow-x: auto; }
+
+/* ---------------------------------------------------------------- new queue dialog */
+.newq { width: min(940px, 94vw); }
+.newq[open] { display: flex; flex-direction: column; }
+.newq form { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.newq-body { padding: 6px 18px 4px; }
+.newq fieldset { border: 0; margin: 12px 0 0; padding: 0; }
+.newq legend { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; margin-bottom: 6px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode-card { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: baseline; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 14px; }
+.mode-card span { grid-column: 2; color: var(--muted); font-size: 12.5px; }
+.mode-card:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.size-row { margin: 12px 0 0; display: flex; align-items: center; gap: 10px; }
+.topics { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 22px; padding: 2px; }
+.topic-group.any { grid-column: 1 / -1; max-width: 300px; }
+.topic-group { display: flex; flex-direction: column; gap: 1px; }
+.topic-group h4 { margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+.topic { display: flex; align-items: baseline; gap: 8px; padding: 3px 4px; border-radius: 5px; cursor: pointer; }
+.topic:hover { background: var(--panel-2); }
+.topic .n { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.topic.exam { font-weight: 600; }
+.topic.off { opacity: .45; cursor: not-allowed; }
+.newq-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 18px;
+  border-top: 1px solid var(--line); margin-top: 14px; background: var(--panel); position: sticky; bottom: 0; }
+.newq-foot .muted { margin-right: auto; font-size: 12.5px; }
+/* stats tabs */
+.tabs { display: flex; gap: 4px; margin-top: 14px; }
+.tabs .btn.on { border-color: var(--accent); color: var(--accent); }
+.topic-stat b { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 19px; }
+.size-row[hidden] { display: none; }
+.stats .card.wide { grid-column: 1 / -1; }

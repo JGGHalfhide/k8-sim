@@ -20,7 +20,8 @@ from . import scoring
 from .checker import all_passed, run_checks
 from .config import Config
 from .deploy import Deployer, DeployError
-from .queue import generate_shift, play_weights
+from . import topics
+from .queue import QueueError, generate_shift, play_weights
 from .scenarios import Scenario, load_all
 
 log = logging.getLogger("ktl.state")
@@ -28,6 +29,8 @@ log = logging.getLogger("ktl.state")
 OPEN, DEPLOYING, IN_PROGRESS, RESOLVED, FORFEITED = "open", "deploying", "in_progress", "resolved", "forfeited"
 ACTIVE = (DEPLOYING, IN_PROGRESS)
 CLOSED = (RESOLVED, FORFEITED)
+SHIFT, QUICK = "shift", "quick"
+MODES = (SHIFT, QUICK)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shifts (
@@ -79,8 +82,17 @@ class Lab:
         self.db = sqlite3.connect(cfg.db_path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
         self._spawn = spawn or (lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start())
         self.reload_scenarios()
+
+    def _migrate(self) -> None:
+        """Columns added after the first release; SQLite needs them added one by one."""
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(shifts)")}
+        if "mode" not in cols:
+            self.db.execute("ALTER TABLE shifts ADD COLUMN mode TEXT NOT NULL DEFAULT 'shift'")
+        if "topic" not in cols:
+            self.db.execute("ALTER TABLE shifts ADD COLUMN topic TEXT NOT NULL DEFAULT 'any'")
 
     # ------------------------------------------------------------------ scenarios
     def reload_scenarios(self) -> None:
@@ -161,25 +173,56 @@ class Lab:
                 self._spawn(self._teardown, row["id"], True)
 
     # ------------------------------------------------------------------ shifts
-    def new_shift(self, size: int | None = None, rng: random.Random | None = None) -> int:
+    def topics(self) -> list[dict[str, Any]]:
+        return topics.options(self.pool())
+
+    def new_shift(self, size: int | None = None, rng: random.Random | None = None, *,
+                  mode: str = "shift", topic: str = "any") -> int:
+        """Replace the queue with a new shift, or with a single quick ticket (mode "quick").
+
+        `topic` narrows the draw to an exam or curriculum domain (see topics.py). A narrowed shift
+        drops the mixed-type and easy-ticket rules and shrinks to the topic's size if needed."""
+        if mode not in MODES:
+            raise LabError(f"unknown mode {mode!r}; use one of {', '.join(MODES)}")
         with self.lock:
             if self.active_count():
-                raise LabError("finish, quit or wait for active tickets before starting a new shift", 409)
-            q = self.cfg.queue
-            n = int(q.get("no_repeat_shifts", 3))
-            recent_shift_ids = [r["id"] for r in self._q("SELECT id FROM shifts ORDER BY id DESC LIMIT ?", n)]
+                raise LabError("finish, quit or wait for active tickets before starting a new queue", 409)
+            q = dict(self.cfg.queue)
+            pool = self.pool()
+            if not topics.valid(topic, pool):
+                raise LabError(f"unknown topic {topic!r}; see GET /api/topics")
+            cands = [s for s in pool if topics.matches(s, topic)]
+            if topic != "any":
+                q.update(required_types_when_at_least=10**9, require_difficulty_1=False)
+            if mode == QUICK:
+                size = 1
+                q.update(min_size=1, max_size=1, required_types_when_at_least=10**9, require_difficulty_1=False)
+                n = int(q.get("quick_no_repeat", 10))
+            else:
+                size = size or int(q.get("default_size", 7))
+                if topic != "any":
+                    least = int(q.get("min_topic_shift", 3))
+                    if len(cands) < least:
+                        raise LabError(f"{topics.label(topic)} has only {len(cands)} scenario(s): too few for a "
+                                       f"shift. Try a Quick Ticket or a broader topic.")
+                    size = min(size, len(cands))
+                    q["min_size"] = min(int(q.get("min_size", 5)), size)
+                n = int(q.get("no_repeat_shifts", 3))
+            # Don't repeat what you saw in your last few queues of the same mode.
             recent = {
                 r["scenario_id"]
-                for sid in recent_shift_ids
-                for r in self._q("SELECT scenario_id FROM tickets WHERE shift_id=?", sid)
+                for r in self._q(
+                    "SELECT scenario_id FROM tickets WHERE shift_id IN "
+                    "(SELECT id FROM shifts WHERE mode=? ORDER BY id DESC LIMIT ?)", mode, n)
             }
-            pool = self.pool()
-            weights = play_weights(self.play_history(), [s.id for s in pool], q)
-            picks = generate_shift(pool, size or int(q.get("default_size", 7)), recent, q, rng,
-                                   weights=weights)
+            weights = play_weights(self.play_history(), [s.id for s in cands], q)
+            try:
+                picks = generate_shift(cands, size, recent, q, rng, weights=weights)
+            except QueueError as e:
+                raise LabError(str(e)) from e
             now = time.time()
             self._x("UPDATE shifts SET closed_at=? WHERE closed_at IS NULL", now)
-            shift_id = self._x("INSERT INTO shifts (created_at) VALUES (?)", now)
+            shift_id = self._x("INSERT INTO shifts (created_at, mode, topic) VALUES (?,?,?)", now, mode, topic)
             for i, s in enumerate(picks):
                 self._x("INSERT INTO tickets (shift_id, scenario_id, position) VALUES (?,?,?)", shift_id, s.id, i)
             return shift_id
@@ -406,7 +449,10 @@ class Lab:
         out: dict[str, Any] = {
             "shift": None, "tickets": [], "pool_size": len(self.pool()),
             "max_active": int(self.cfg.queue.get("max_active", 2)),
-            "queue": {k: self.cfg.queue.get(k) for k in ("default_size", "min_size", "max_size")},
+            "queue": {"default_size": int(self.cfg.queue.get("default_size", 7)),
+                      "min_size": int(self.cfg.queue.get("min_size", 5)),
+                      "max_size": int(self.cfg.queue.get("max_size", 10)),
+                      "min_topic_shift": int(self.cfg.queue.get("min_topic_shift", 3))},
         }
         if not shift:
             return out
@@ -416,6 +462,9 @@ class Lab:
         out["shift"] = {
             "id": shift["id"],
             "created_at": shift["created_at"],
+            "mode": shift["mode"],
+            "topic": shift["topic"],
+            "topic_label": topics.label(shift["topic"]),
             "score": sum(t["points"] or 0 for t in tickets),
             "resolved": sum(1 for t in tickets if t["state"] == RESOLVED),
             "forfeited": sum(1 for t in tickets if t["state"] == FORFEITED),
@@ -424,24 +473,63 @@ class Lab:
         out["tickets"] = tickets
         return out
 
-    def history(self, limit: int = 20) -> list[dict[str, Any]]:
-        rows = self._q(
-            """SELECT s.id, s.created_at, s.closed_at, COUNT(t.id) total,
-                      SUM(t.state='resolved') resolved, SUM(t.state='forfeited') forfeited,
-                      COALESCE(SUM(t.points),0) score
-               FROM shifts s LEFT JOIN tickets t ON t.shift_id=s.id
-               GROUP BY s.id ORDER BY s.id DESC LIMIT ?""",
-            limit,
-        )
-        return [dict(r) for r in rows]
+    @staticmethod
+    def _streak(rows: list[sqlite3.Row]) -> dict[str, int]:
+        """Resolved tickets in a row (in the order they ended): the current run and the best."""
+        cur = best = 0
+        for r in rows:
+            cur = cur + 1 if r["state"] == RESOLVED else 0
+            best = max(best, cur)
+        return {"current": cur, "best": best}
 
-    def stats(self, shifts: int = 20) -> dict[str, Any]:
+    def _time_vs_par(self, rows: list[sqlite3.Row]) -> int | None:
+        """Median solve time of resolved tickets as a percentage of par (100 = exactly par)."""
+        import statistics
+        ratios = []
+        for r in rows:
+            s = self.scenarios.get(r["scenario_id"])
+            if r["state"] == RESOLVED and s and r["ready_at"] and r["ended_at"]:
+                ratios.append((r["ended_at"] - r["ready_at"]) / s.par_seconds)
+        return round(100 * statistics.median(ratios)) if ratios else None
+
+    def history(self, limit: int = 20, mode: str | None = None) -> list[dict[str, Any]]:
+        """Recent queues, newest first. Quick tickets also carry their scenario and outcome."""
+        rows = self._q(
+            """SELECT s.id, s.created_at, s.closed_at, s.mode, s.topic, COUNT(t.id) total,
+                      SUM(t.state='resolved') resolved, SUM(t.state='forfeited') forfeited,
+                      COALESCE(SUM(t.points),0) score, MAX(t.scenario_id) scenario_id,
+                      MAX(t.state) state, MAX(t.ended_at - t.ready_at) seconds, MAX(t.hints_revealed) hints
+               FROM shifts s LEFT JOIN tickets t ON t.shift_id=s.id
+               WHERE ? IS NULL OR s.mode = ?
+               GROUP BY s.id ORDER BY s.id DESC LIMIT ?""",
+            mode, mode, limit,
+        )
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["topic_label"] = topics.label(d["topic"])
+            if d["mode"] == QUICK:
+                s = self.scenarios.get(d["scenario_id"])
+                d["title"] = s.title if s else d["scenario_id"]
+                d["par_seconds"] = s.par_seconds if s else None
+            else:
+                for k in ("scenario_id", "state", "seconds", "hints"):
+                    d.pop(k)
+            out.append(d)
+        return out
+
+    def stats(self, shifts: int = 20, mode: str = "all") -> dict[str, Any]:
         """Career stats over finished tickets (resolved or forfeited), plus recent shifts.
 
         "Possible" is the ticket's value without par bonus, so a perfect run can exceed 100%.
         """
+        if mode not in ("all", *MODES):
+            raise LabError(f"unknown mode {mode!r}; use all, shift or quick")
+        m = None if mode == "all" else mode
         rows = self._q(
-            "SELECT * FROM tickets WHERE state IN (?, ?) ORDER BY id", RESOLVED, FORFEITED)
+            "SELECT t.* FROM tickets t JOIN shifts s ON s.id = t.shift_id "
+            "WHERE t.state IN (?, ?) AND (? IS NULL OR s.mode = ?) ORDER BY t.ended_at, t.id",
+            RESOLVED, FORFEITED, m, m)
         pool = self.pool()
 
         def bucket() -> dict[str, Any]:
@@ -478,8 +566,11 @@ class Lab:
             "by_domain": order(by_domain),
             # Scenarios you forfeited or needed hints on: the ones worth replaying.
             "struggled": [x for x in order(by_scenario) if x["forfeited"] or x["hints"]][:10],
-            "shifts": self.history(shifts),
-            "shift_count": self._q("SELECT COUNT(*) n FROM shifts")[0]["n"],
+            "mode": mode,
+            "shifts": self.history(shifts, m),
+            "shift_count": self._q("SELECT COUNT(*) n FROM shifts WHERE ? IS NULL OR mode = ?", m, m)[0]["n"],
+            "streak": self._streak(rows),
+            "time_vs_par": self._time_vs_par(rows),
             # How much of the current pool you've finished at least once.
             "coverage": {"seen": len(set(self.play_history()) & {s.id for s in pool}), "pool": len(pool)},
         }

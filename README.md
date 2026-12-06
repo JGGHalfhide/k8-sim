@@ -44,14 +44,16 @@ scenarios assume k3s specifics (Traefik, local-path); see `CLAUDE.md`.
 
 | Action | Dashboard | Terminal |
 |---|---|---|
-| New shift (5–10 tickets) | **New shift** | `ktl shift 7` |
+| New shift (5–10 tickets), optionally on one topic | **New…** → Shift | `ktl shift 7 [topic]` |
+| One ticket on a topic (or random) | **New…** → Quick Ticket | `ktl quick [topic]` |
+| List topics: `any`, an exam (`cka`), a domain (`cka:storage`) | the New dialog | `ktl topics` |
 | Deploy a ticket; the timer starts when it's ready | **Start** | `ktl start trb-0001` |
 | Get the ticket kubeconfig | Copy / Download | `eval "$(ktl env trb-0001)"` |
 | Reveal next hint (−15% of the ticket's points each) | **Hint** | `ktl hint trb-0001` |
 | Run checks. Failing reveals the next hint | **Resolved** / **Submit** | `ktl resolve trb-0001 [answer]` |
 | Redeploy from scratch; timer and hints carry over | **Reset** | `ktl reset trb-0001` |
 | Forfeit (0 points) and show the solution | **Quit** | `ktl quit trb-0001` |
-| Career stats: by type and domain, recent shifts, tickets worth replaying | **Stats** | `ktl stats` |
+| Stats per mode (All / Shifts / Quick): by type and domain, streaks, time vs par, recent queues | **Stats** | `ktl stats [shift\|quick]` |
 
 The **Docs** strip under the top bar links the Kubernetes docs, kubectl cheat sheet, API reference,
 Helm, Kustomize, Gateway API, k3s and Traefik. Each ticket also has 1–3 hand-picked reference
@@ -64,6 +66,11 @@ working directory shown on the ticket and exported as `$KTL_WORKDIR` by `ktl env
 At most 2 tickets are active at once. Each runs in namespace `t-<id>`. Your kubeconfig has
 `admin` in that namespace, read-only cluster info (nodes, PVs, StorageClasses, metrics…), and
 whatever extra cluster access the ticket needs (e.g. creating a PV).
+
+**Modes:** a **shift** is a queue of 5–10 mixed tickets; a **Quick Ticket** is a queue of one.
+Either replaces the current queue. Pick **Random** or narrow to an exam or curriculum domain. A
+narrowed shift drops the mixed-type rule and shrinks to the topic's size (topics with fewer than
+3 tickets are quick-only). Quick tickets don't repeat any of your last 10 quick tickets.
 
 **Which tickets you get:** each shift is a random draw that never repeats a scenario from your
 last 3 shifts, and favours ones you've finished fewer times (`prefer_unseen`, `seen_penalty`), so

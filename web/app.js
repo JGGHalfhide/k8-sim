@@ -119,18 +119,15 @@ function render(force = false) {
 }
 
 function renderTop() {
-  const sel = $("#shift-size");
-  if (!sel.options.length && state) {
-    const q = state.queue;
-    for (let n = q.min_size; n <= q.max_size; n++) sel.add(new Option(n, n, false, n === q.default_size));
-  }
   const s = state && state.shift;
   if (!s) { $("#shift-stats").innerHTML = ""; return; }
-  $("#shift-stats").innerHTML = `
-    <div class="stat"><b>#${s.id}</b><span>Shift</span></div>
-    <div class="stat"><b>${s.score}</b><span>Points</span></div>
-    <div class="stat"><b>${s.resolved}/${s.total}</b><span>Resolved</span></div>
-    <div class="stat"><b>${s.forfeited}</b><span>Forfeited</span></div>`;
+  const quick = s.mode === "quick";
+  const stat = (v, l) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`;
+  $("#shift-stats").innerHTML =
+    (quick ? stat("Quick", "Ticket") : stat(`#${s.id}`, "Shift")) +
+    (s.topic !== "any" ? `<div class="stat topic-stat"><b title="${esc(s.topic_label)}">${esc(s.topic_label)}</b><span>Topic</span></div>` : "") +
+    stat(s.score, "Points") +
+    (quick ? "" : stat(`${s.resolved}/${s.total}`, "Resolved") + stat(s.forfeited, "Forfeited"));
 }
 
 function renderQueue() {
@@ -321,14 +318,80 @@ $("#detail").addEventListener("click", async (e) => {
   act(t, a, body);
 });
 
-$("#new-shift").addEventListener("click", async () => {
+// ---------------------------------------------------------------- new queue dialog
+const pref = {
+  get mode() { return localStorage.getItem("ktl.newMode") || "shift"; },
+  get topic() { return localStorage.getItem("ktl.newTopic") || "any"; },
+  get size() { return Number(localStorage.getItem("ktl.newSize")) || (state && state.queue.default_size) || 7; },
+};
+let topicList = [];
+
+function renderTopics() {
+  const mode = $("#newq-form").elements.mode.value;
+  const least = state ? state.queue.min_topic_shift : 3;
+  const cur = ($("#newq-form").elements.topic || {}).value || pref.topic;
+  const item = (o, cls = "") => {
+    const off = mode === "shift" && o.key !== "any" && o.count < least;
+    return `<label class="topic ${cls} ${off ? "off" : ""}" title="${off ? `Only ${o.count}: too few for a shift` : ""}">
+      <input type="radio" name="topic" value="${esc(o.key)}" ${off ? "disabled" : ""} ${o.key === cur && !off ? "checked" : ""}>
+      <span>${esc(o.label)}</span><span class="n">${o.count}</span></label>`;
+  };
+  const groups = {};
+  for (const o of topicList.filter((o) => o.group)) (groups[o.group] = groups[o.group] || []).push(o);
+  const any = topicList.find((o) => o.key === "any");
+  $("#topics").innerHTML =
+    `<div class="topic-group any"><h4>Any</h4>${any ? item({ ...any, label: "Random: any topic" }, "exam") : ""}</div>` +
+    Object.entries(groups).map(([g, os]) => `<div class="topic-group"><h4>${esc(g)}</h4>${os.map((o) => item(o, o.key.includes(":") ? "" : "exam")).join("")}</div>`).join("");
+  if (!$("#newq-form").querySelector("input[name=topic]:checked")) $("#newq-form").querySelector("input[name=topic][value=any]").checked = true;
+  syncNewq();
+}
+
+function syncNewq() {
+  const f = $("#newq-form").elements;
+  const mode = f.mode.value, topic = (f.topic && f.topic.value) || "any";
+  const o = topicList.find((x) => x.key === topic);
+  $(".size-row").hidden = mode !== "shift";
+  let note = "";
+  if (mode === "shift" && o && topic !== "any" && o.count < Number(f["shift-size"].value))
+    note = `${o.label} has ${o.count} tickets: the shift will have ${o.count}.`;
+  else if (topic !== "any") note = "Narrowed shifts skip the mixed-type rule.";
+  $("#newq-note").textContent = mode === "quick" ? "" : note;
+}
+
+async function openNew() {
+  const f = $("#newq-form").elements;
+  const sel = $("#shift-size");
+  if (!sel.options.length && state) {
+    const q = state.queue;
+    for (let n = q.min_size; n <= q.max_size; n++) sel.add(new Option(n, n));
+  }
+  sel.value = String(pref.size);
+  f.mode.value = pref.mode;
+  $("#newq").showModal();
+  try { topicList = await api("/api/topics"); } catch (e) { toast(e.message, true); }
+  renderTopics();
+}
+
+$("#new-open").addEventListener("click", openNew);
+document.addEventListener("click", (e) => { if (e.target.closest("[data-new]")) openNew(); });
+$("#newq-form").addEventListener("change", (e) => { if (e.target.name === "mode") renderTopics(); else syncNewq(); });
+$("#newq").addEventListener("click", (e) => { if (e.target.id === "newq") e.target.close(); });
+$("#newq").addEventListener("close", async () => {
+  if ($("#newq").returnValue !== "start") return;
+  const f = $("#newq-form").elements;
+  const body = { mode: f.mode.value, topic: f.topic.value || "any", size: Number(f["shift-size"].value) };
+  localStorage.setItem("ktl.newMode", body.mode);
+  localStorage.setItem("ktl.newTopic", body.topic);
+  localStorage.setItem("ktl.newSize", body.size);
   if (state && state.shift && state.tickets.some((t) => !["resolved", "forfeited"].includes(t.state))
-      && !confirm("Start a new shift? Unfinished tickets in this shift are abandoned.")) return;
+      && !confirm("Replace the current queue? Its unfinished tickets are abandoned.")) return;
   try {
-    await api("/api/shifts", { method: "POST", body: { size: Number($("#shift-size").value) } });
-    selected = null;
+    await api("/api/shifts", { method: "POST", body });
     lastCheck = {};
     await refresh();
+    selected = state.tickets.length ? state.tickets[0].ticket_id : null;
+    localStorage.setItem("ktl.selected", selected);
+    render(true);
   } catch (e) { toast(e.message, true); }
 });
 
@@ -364,30 +427,54 @@ function statTable(title, label, rows) {
       <td>${bar(r.points, r.possible)} <span class="muted">${r.points}/${r.possible}</span></td><td class="num">${r.hints}</td></tr>`).join("")}
   </table></div>`;
 }
+const MODE_TABS = [["all", "All"], ["shift", "Shifts"], ["quick", "Quick tickets"]];
+let statsMode = localStorage.getItem("ktl.statsMode") || "all";
+
+function recentTable(s, date) {
+  if (!s.shifts.length) return "";
+  if (s.mode === "quick") {
+    const res = { resolved: "Resolved", forfeited: "Quit" };
+    return `<div class="card wide"><h3>Recent quick tickets</h3><table class="tbl">
+      <tr><th>When</th><th>Ticket</th><th>Topic</th><th>Result</th><th class="num">Time</th><th class="num">Points</th></tr>
+      ${s.shifts.map((h) => `<tr><td>${esc(date(h.created_at))}</td>
+        <td><span class="mono">${esc(h.scenario_id)}</span> ${esc(h.title)}</td><td>${esc(h.topic_label)}</td>
+        <td>${esc(res[h.state] || "Unfinished")}</td>
+        <td class="num">${h.seconds != null ? `${fmtTime(h.seconds)}<span class="muted"> / ${fmtTime(h.par_seconds)}</span>` : "–"}</td>
+        <td class="num"><b>${h.score}</b></td></tr>`).join("")}
+    </table></div>`;
+  }
+  return `<div class="card"><h3>${s.mode === "all" ? "Recent queues" : "Recent shifts"}</h3><table class="tbl">
+    <tr><th>#</th>${s.mode === "all" ? "<th>Mode</th>" : ""}<th>Topic</th><th>Started</th><th class="num">Tickets</th><th class="num">Resolved</th><th class="num">Quit</th><th class="num">Score</th></tr>
+    ${s.shifts.map((h) => `<tr><td>${h.id}</td>${s.mode === "all" ? `<td>${h.mode === "quick" ? "Quick" : "Shift"}</td>` : ""}
+      <td>${esc(h.topic_label)}</td><td>${esc(date(h.created_at))}</td><td class="num">${h.total}</td>
+      <td class="num">${h.resolved || 0}</td><td class="num">${h.forfeited || 0}</td><td class="num"><b>${h.score}</b></td></tr>`).join("")}
+  </table></div>`;
+}
+
 function renderStats(s) {
+  const tabs = `<div class="tabs">${MODE_TABS.map(([k, l]) => `<button class="btn ${k === s.mode ? "on" : ""}" data-stats-mode="${k}">${l}</button>`).join("")}</div>`;
   const t = s.total;
   if (!t.played) {
-    return `<div class="empty"><p>No finished tickets yet.</p><p class="muted">Resolve or quit a ticket and it shows up here.</p></div>`;
+    return tabs + `<div class="empty"><p>No finished ${s.mode === "quick" ? "quick tickets" : s.mode === "shift" ? "shift tickets" : "tickets"} yet.</p><p class="muted">Resolve or quit a ticket and it shows up here.</p></div>`;
   }
+  const count = { all: "Queues", shift: "Shifts", quick: "Quick tickets" }[s.mode];
   const tiles = [
-    [s.shift_count, "Shifts"], [t.points, "Points"], [`${t.resolved}/${t.played}`, "Resolved"],
+    [s.shift_count, count], [t.points, "Points"], [`${t.resolved}/${t.played}`, "Resolved"],
     [`${pct(t.points, t.possible)}%`, "Of possible points"], [`${pct(t.under_par, t.resolved)}%`, "Under par"],
+    [s.time_vs_par != null ? `${s.time_vs_par}%` : "–", "Median time vs par"],
     [(t.hints / t.played).toFixed(1), "Hints per ticket"],
-    [`${s.coverage.seen}/${s.coverage.pool}`, "Scenarios seen"],
+    [`${s.streak.current} · ${s.streak.best}`, "Streak · best"],
   ];
-  const date = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  return `
+  if (s.mode === "all") tiles.push([`${s.coverage.seen}/${s.coverage.pool}`, "Scenarios seen"]);
+  const date = (ts) => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return tabs + `
     <div class="tiles">${tiles.map(([v, l]) => `<div class="tile"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>
     <div class="stats-grid">
       ${statTable("By type", "Type", s.by_type)}
       ${statTable("By curriculum domain", "Domain", s.by_domain)}
     </div>
     <div class="stats-grid">
-      <div class="card"><h3>Recent shifts</h3><table class="tbl">
-        <tr><th>#</th><th>Started</th><th class="num">Tickets</th><th class="num">Resolved</th><th class="num">Quit</th><th class="num">Score</th></tr>
-        ${s.shifts.map((h) => `<tr><td>${h.id}</td><td>${esc(date(h.created_at))}</td><td class="num">${h.total}</td>
-          <td class="num">${h.resolved || 0}</td><td class="num">${h.forfeited || 0}</td><td class="num"><b>${h.score}</b></td></tr>`).join("")}
-      </table></div>
+      ${recentTable(s, date)}
       ${s.struggled.length ? `<div class="card"><h3>Worth replaying</h3><table class="tbl">
         <tr><th>Scenario</th><th class="num">Played</th><th class="num">Quit</th><th class="num">Hints</th></tr>
         ${s.struggled.map((r) => `<tr><td><span class="mono">${esc(r.key)}</span> ${esc(r.title)}</td><td class="num">${r.played}</td>
@@ -395,12 +482,21 @@ function renderStats(s) {
       </table></div>` : ""}
     </div>`;
 }
-$("#stats-open").addEventListener("click", async () => {
-  const dlg = $("#stats");
-  $("#stats-body").innerHTML = `<p class="muted">Loading…</p>`;
-  dlg.showModal();
-  try { $("#stats-body").innerHTML = renderStats(await api("/api/stats")); }
+async function loadStats() {
+  try { $("#stats-body").innerHTML = renderStats(await api(`/api/stats?mode=${statsMode}`)); }
   catch (e) { $("#stats-body").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+$("#stats-open").addEventListener("click", () => {
+  $("#stats-body").innerHTML = `<p class="muted">Loading…</p>`;
+  $("#stats").showModal();
+  loadStats();
+});
+$("#stats-body").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-stats-mode]");
+  if (!b) return;
+  statsMode = b.dataset.statsMode;
+  localStorage.setItem("ktl.statsMode", statsMode);
+  loadStats();
 });
 $("#stats-close").addEventListener("click", () => $("#stats").close());
 $("#stats").addEventListener("click", (e) => { if (e.target.id === "stats") e.target.close(); });

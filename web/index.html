@@ -15,9 +15,7 @@
     </div>
     <div class="shift-stats" id="shift-stats"></div>
     <div class="shift-actions">
-      <label for="shift-size" class="muted">Tickets</label>
-      <select id="shift-size"></select>
-      <button id="new-shift" class="btn">New shift</button>
+      <button id="new-open" class="btn primary" title="Start a shift or a quick ticket">New…</button>
       <button id="stats-open" class="btn">Stats</button>
       <button id="theme" class="btn icon" title="Toggle light/dark">☀</button>
     </div>
@@ -42,8 +40,9 @@
       </div>
       <ol id="tickets" class="tickets"></ol>
       <div id="empty-queue" class="empty" hidden>
-        <p>No shift yet.</p>
-        <p class="muted">Pick a size and press <b>New shift</b> to generate a queue.</p>
+        <p>Nothing queued.</p>
+        <p class="muted">Start a <b>shift</b> of several tickets or a single <b>quick ticket</b>, on any topic.</p>
+        <p><button class="btn primary" data-new>New…</button></p>
         <p class="muted" id="pool-size"></p>
       </div>
     </section>
@@ -61,6 +60,34 @@
       <button class="btn icon" id="stats-close" aria-label="Close">✕</button>
     </div>
     <div id="stats-body"><p class="muted">Loading…</p></div>
+  </dialog>
+
+  <dialog id="newq" class="stats newq" aria-labelledby="newq-title">
+    <form method="dialog" id="newq-form">
+      <div class="stats-head">
+        <h2 id="newq-title">New queue</h2>
+        <button class="btn icon" value="cancel" formnovalidate aria-label="Close">✕</button>
+      </div>
+      <div class="newq-body">
+        <fieldset class="modes">
+          <legend>Mode</legend>
+          <label class="mode-card"><input type="radio" name="mode" value="shift">
+            <b>Shift</b><span>A queue of mixed tickets, worked in any order. Two can be active at once.</span></label>
+          <label class="mode-card"><input type="radio" name="mode" value="quick">
+            <b>Quick Ticket</b><span>One ticket on the topic you pick. Good for a short session or drilling one area.</span></label>
+        </fieldset>
+        <p class="size-row"><label for="shift-size">Tickets in the shift</label> <select id="shift-size"></select></p>
+        <fieldset>
+          <legend>Topic</legend>
+          <div id="topics" class="topics"><p class="muted">Loading…</p></div>
+        </fieldset>
+      </div>
+      <div class="newq-foot">
+        <span class="muted" id="newq-note"></span>
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="newq-start" value="start">Start</button>
+      </div>
+    </form>
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>

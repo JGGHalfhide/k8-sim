@@ -40,6 +40,10 @@ queue:
   require_difficulty_1: true
   max_difficulty_3: 2
   no_repeat_shifts: 3
+  # Quick Ticket mode: don't repeat a scenario from your last N quick tickets.
+  quick_no_repeat: 10
+  # A shift narrowed to one topic needs at least this many scenarios (it shrinks to fit).
+  min_topic_shift: 3
   # Favour scenarios you've finished fewer times: each extra play multiplies the odds by
   # seen_penalty (0.03 = ~30x less likely), so the whole pool comes round before repeats.
   prefer_unseen: true

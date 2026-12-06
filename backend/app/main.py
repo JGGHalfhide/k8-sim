@@ -20,6 +20,8 @@ WEB_DIR = REPO_ROOT / "web"
 
 class ShiftReq(BaseModel):
     size: int | None = None
+    mode: str = "shift"      # shift | quick
+    topic: str = "any"       # any | cka | ckad | cks | <exam>:<domain>  (GET /api/topics)
 
 
 class ResolveReq(BaseModel):
@@ -52,12 +54,16 @@ def create_app(lab: Lab | None = None) -> FastAPI:
         return L().history()
 
     @app.get("/api/stats")
-    def get_stats():
-        return L().stats()
+    def get_stats(mode: str = "all"):
+        return L().stats(mode=mode)
+
+    @app.get("/api/topics")
+    def get_topics():
+        return L().topics()
 
     @app.post("/api/shifts")
     def new_shift(req: ShiftReq):
-        sid = L().new_shift(req.size)
+        sid = L().new_shift(req.size, mode=req.mode, topic=req.topic)
         return {"shift_id": sid}
 
     @app.post("/api/scenarios/reload")

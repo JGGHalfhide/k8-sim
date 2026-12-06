@@ -140,6 +140,9 @@ def lab(tmp_path):
                 "solution": {"explanation": "explained", "commands": ["kubectl get pods"]},
                 "shortcuts": ["true"], "validation": {"validated": True},
                 "docs": [{"title": "Pods", "url": "https://kubernetes.io/docs/concepts/workloads/pods/"}]}
+        data["domains"] = ["cka:storage"] if i % 2 == 0 else ["ckad:configuration", "cks:cluster-hardening"]
+        if i == 11:
+            data["domains"].append("cks:system-hardening")   # a topic with a single scenario
         if types[i % 6] == "investigate":
             data["answer"] = {"prompt": "name"}
         (d / "scenario.yaml").write_text(yaml.safe_dump(data))
@@ -390,3 +393,105 @@ def test_new_shift_uses_history_and_stats_coverage(lab):
     lab.new_shift(6, random.Random(1))
     second = [t["scenario_id"] for t in lab.state()["tickets"]]
     assert len(set(second) & set(first)) <= 1
+
+
+# ---------------------------------------------------------------------------- modes and topics
+def _quit_all(lab):
+    for t in lab.state()["tickets"]:
+        if t["state"] == "open":
+            lab.quit(t["ticket_id"])
+
+
+def test_topics_options(lab):
+    opts = {o["key"]: o for o in lab.topics()}
+    assert opts["any"]["count"] == 12 and opts["cka"]["count"] == 6 and opts["cks"]["count"] == 6
+    assert opts["cka:storage"]["count"] == 6 and opts["cks:system-hardening"]["count"] == 1
+    assert opts["cka:storage"]["label"] == "Storage" and opts["cka"]["label"] == "Any CKA"
+    assert "ckad:storage" not in opts
+
+
+def test_quick_ticket_is_a_queue_of_one(lab):
+    lab.new_shift(mode="quick", rng=random.Random(0))
+    st = lab.state()
+    assert st["shift"]["mode"] == "quick" and st["shift"]["topic"] == "any" and len(st["tickets"]) == 1
+
+
+def test_quick_ticket_honours_topic_and_doesnt_repeat(lab):
+    seen = []
+    for i in range(5):
+        lab.new_shift(mode="quick", topic="cka:storage", rng=random.Random(i))
+        t = lab.state()["tickets"][0]
+        assert "cka:storage" in t["domains"]
+        seen.append(t["scenario_id"])
+        _quit_all(lab)
+    assert len(set(seen)) == 5          # 6 storage scenarios, last 10 quick tickets avoided
+
+
+def test_topic_shift_filters_shrinks_and_relaxes_rules(lab):
+    lab.new_shift(10, random.Random(0), topic="cka")
+    ts = lab.state()["tickets"]
+    assert len(ts) == 6 and all(any(d.startswith("cka:") for d in t["domains"]) for t in ts)
+    assert lab.state()["shift"]["topic_label"] == "Any CKA"
+    _quit_all(lab)
+    with pytest.raises(LabError, match="too few"):
+        lab.new_shift(6, random.Random(0), topic="cks:system-hardening")
+    lab.new_shift(mode="quick", topic="cks:system-hardening", rng=random.Random(0))   # fine for one
+    with pytest.raises(LabError, match="unknown topic"):
+        lab.new_shift(6, topic="cka:nope")
+    with pytest.raises(LabError, match="unknown mode"):
+        lab.new_shift(6, mode="marathon")
+
+
+def test_stats_split_by_mode(lab):
+    lab.new_shift(6, random.Random(0))
+    _quit_all(lab)                                   # 6 forfeited shift tickets
+    for i in range(2):                               # 2 resolved quick tickets
+        lab.new_shift(mode="quick", rng=random.Random(10 + i))
+        tid = lab.state()["tickets"][0]["ticket_id"]
+        if lab.state()["tickets"][0]["type"] == "investigate":
+            lab.quit(tid)
+            continue
+        lab.start(tid)
+        lab.dep.pass_checks = True
+        lab.resolve(tid)
+    q, s, a = lab.stats(mode="quick"), lab.stats(mode="shift"), lab.stats()
+    assert s["total"]["played"] == 6 and s["total"]["forfeited"] == 6 and s["shift_count"] == 1
+    assert q["shift_count"] == 2 and q["total"]["played"] == 2
+    assert a["total"]["played"] == 8 and a["shift_count"] == 3
+    assert all(h["mode"] == "quick" and h["title"] for h in q["shifts"])
+    assert s["streak"] == {"current": 0, "best": 0}
+    if q["total"]["resolved"] == 2:
+        assert q["streak"] == {"current": 2, "best": 2} and q["time_vs_par"] is not None
+    with pytest.raises(LabError):
+        lab.stats(mode="weekly")
+
+
+def test_old_database_gets_mode_and_topic_columns(tmp_path):
+    import sqlite3
+    data = tmp_path / "data"
+    data.mkdir()
+    db = sqlite3.connect(data / "lab.db")
+    db.executescript("CREATE TABLE shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at REAL NOT NULL, closed_at REAL);"
+                     "INSERT INTO shifts (created_at) VALUES (1);")
+    db.commit(); db.close()
+    cfg = Config(raw={"data_dir": str(data), "scenarios_dir": str(tmp_path / "none"), "queue": {}, "scoring": {},
+                      "cluster": {}}, path=tmp_path / "config.yaml")
+    lab = Lab(cfg, FakeDeployer(tmp_path), spawn=lambda fn, *a: fn(*a))
+    row = lab._q("SELECT mode, topic FROM shifts")[0]
+    assert (row["mode"], row["topic"]) == ("shift", "any")
+
+
+def test_api_modes_topics_and_stats(lab):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(lab)) as c:
+        assert {o["key"] for o in c.get("/api/topics").json()} >= {"any", "cka", "cka:storage"}
+        assert c.post("/api/shifts", json={"mode": "quick", "topic": "ckad"}).status_code == 200
+        st = c.get("/api/state").json()
+        assert st["shift"]["mode"] == "quick" and len(st["tickets"]) == 1 and st["queue"]["min_topic_shift"] == 3
+        r = c.post("/api/shifts", json={"mode": "shift", "topic": "cks:system-hardening"})
+        assert r.status_code == 400 and "too few" in r.json()["error"]
+        assert c.get("/api/stats?mode=quick").json()["mode"] == "quick"
+        assert c.get("/api/stats?mode=nope").status_code == 400

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """ktl: terminal companion for K8s Ticket Lab (stdlib only).
 
-  ktl status                    queue for the current shift
+  ktl status                    the current queue
   ktl show <ticket>             description, revealed hints, last check run
-  ktl shift [size]              generate a new shift
+  ktl shift [size] [topic]      new shift (5-10 tickets), optionally on one topic
+  ktl quick [topic]             new quick ticket: a queue of one
+  ktl topics                    topics to pass to shift/quick (default: any)
   ktl start <ticket>            deploy a ticket (waits until it is ready)
   eval "$(ktl env <ticket>)"    point kubectl at the ticket's kubeconfig (+ $KTL_WORKDIR)
   ktl kubeconfig <ticket>       write the kubeconfig and print its path
@@ -11,7 +13,7 @@
   ktl resolve <ticket> [answer] run the checks
   ktl reset <ticket>            tear down and redeploy (timer and hints carry over)
   ktl quit <ticket>             forfeit and show the solution
-  ktl stats                     career stats: by type, by domain, recent shifts
+  ktl stats [shift|quick]       career stats: by type, by domain, recent queues
 
 <ticket> is a scenario id (trb-0001) or a ticket number. Server: $KTL_URL (default http://127.0.0.1:8080).
 """
@@ -72,9 +74,11 @@ def status(_args) -> None:
     st = call("/api/state")
     sh = st["shift"]
     if not sh:
-        print("No shift yet. Run: ktl shift")
+        print("Nothing queued. Run: ktl shift  or  ktl quick")
         return
-    print(f"{C['b']}Shift #{sh['id']}{C['x']}  {sh['score']} pts  {sh['resolved']}/{sh['total']} resolved")
+    topic = f"  {C['c']}{sh['topic_label']}{C['x']}" if sh.get("topic", "any") != "any" else ""
+    head = "Quick ticket" if sh.get("mode") == "quick" else f"Shift #{sh['id']}"
+    print(f"{C['b']}{head}{C['x']}{topic}  {sh['score']} pts  {sh['resolved']}/{sh['total']} resolved")
     for t in st["tickets"]:
         state = t["state"].replace("_", " ")
         extra = f" +{t['points']}" if t["state"] == "resolved" else ""
@@ -119,9 +123,27 @@ def print_solution(s: dict) -> None:
 
 
 def new_shift(args) -> None:
-    body = {"size": int(args[0])} if args else {}
+    body: dict = {"mode": "shift"}
+    for a in args:
+        if a.isdigit():
+            body["size"] = int(a)
+        else:
+            body["topic"] = a
     call("/api/shifts", "POST", body)
     status([])
+
+
+def quick(args) -> None:
+    call("/api/shifts", "POST", {"mode": "quick", "topic": args[0] if args else "any"})
+    status([])
+    t = call("/api/state")["tickets"][0]
+    print(f"\n{C['d']}Next: ktl start {t['scenario_id']}{C['x']}")
+
+
+def topics(_args) -> None:
+    for o in call("/api/topics"):
+        indent = "    " if ":" in o["key"] else ""
+        print(f"  {indent}{o['key']:<{44 - len(indent)}} {o['count']:>3}  {C['d']}{o['label']}{C['x']}")
 
 
 def start(args) -> None:
@@ -209,16 +231,19 @@ def quit_(args) -> None:
     print_docs(sol.get("docs"))
 
 
-def stats(_args) -> None:
-    s = call("/api/stats")
+def stats(args) -> None:
+    s = call(f"/api/stats?mode={args[0] if args else 'all'}")
     t = s["total"]
+    noun = {"all": "queues", "shift": "shifts", "quick": "quick tickets"}[s["mode"]]
     if not t["played"]:
-        print("No finished tickets yet.")
+        print(f"No finished tickets yet ({noun}).")
         return
     pct = lambda a, b: f"{round(100 * a / b)}%" if b else "-"  # noqa: E731
-    print(f"{C['b']}{s['shift_count']} shifts  {t['points']} pts  {t['resolved']}/{t['played']} resolved{C['x']}"
+    tvp = f"  median {s['time_vs_par']}% of par" if s.get("time_vs_par") is not None else ""
+    print(f"{C['b']}{s['shift_count']} {noun}  {t['points']} pts  {t['resolved']}/{t['played']} resolved{C['x']}"
           f"  {pct(t['points'], t['possible'])} of possible  {pct(t['under_par'], t['resolved'])} under par"
           f"  {t['hints'] / t['played']:.1f} hints/ticket"
+          f"{tvp}  streak {s['streak']['current']} (best {s['streak']['best']})"
           f"  {s['coverage']['seen']}/{s['coverage']['pool']} scenarios seen")
     for title, rows in (("By type", s["by_type"]), ("By domain", s["by_domain"])):
         print(f"\n{C['b']}{title}{C['x']}")
@@ -226,10 +251,15 @@ def stats(_args) -> None:
         for r in rows:
             print(f"  {r['key']:<{w}}  {r['resolved']}/{r['played']} resolved  {r['points']:>4}/{r['possible']:<4} pts"
                   f"  {pct(r['points'], r['possible']):>4}  {r['hints']} hints")
-    print(f"\n{C['b']}Recent shifts{C['x']}")
+    print(f"\n{C['b']}Recent {noun}{C['x']}")
     for h in s["shifts"][:10]:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(h["created_at"]))
-        print(f"  #{h['id']:<4} {when}  {h['resolved'] or 0}/{h['total']} resolved  {h['score']} pts")
+        topic = f"  {C['d']}{h['topic_label']}{C['x']}" if h["topic"] != "any" else ""
+        if h["mode"] == "quick":
+            res = {"resolved": "resolved", "forfeited": "quit"}.get(h["state"], "unfinished")
+            print(f"  quick {when}  {h['scenario_id']:<10} {res:<10} {h['score']:>3} pts  {h['title']}{topic}")
+        else:
+            print(f"  #{h['id']:<4} {when}  {h['resolved'] or 0}/{h['total']} resolved  {h['score']} pts{topic}")
     if s["struggled"]:
         print(f"\n{C['b']}Worth replaying{C['x']}")
         for r in s["struggled"]:
@@ -238,7 +268,7 @@ def stats(_args) -> None:
 
 CMDS = {"status": (status, 0), "show": (show, 1), "shift": (new_shift, 0), "start": (start, 1), "env": (env, 1),
         "kubeconfig": (kubeconfig, 1), "hint": (hint, 1), "resolve": (resolve, 1), "reset": (reset, 1), "quit": (quit_, 1),
-        "stats": (stats, 0)}
+        "stats": (stats, 0), "quick": (quick, 0), "topics": (topics, 0)}
 
 
 def main(argv: list[str]) -> None:
