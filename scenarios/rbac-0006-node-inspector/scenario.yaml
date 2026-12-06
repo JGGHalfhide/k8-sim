@@ -61,6 +61,9 @@ solution:
   commands:
     - kubectl create clusterrole t-rbac-0006-node-inspector --verb=get,list,watch --resource=nodes
     - kubectl create clusterrolebinding t-rbac-0006-node-inspector --clusterrole=t-rbac-0006-node-inspector --serviceaccount=t-rbac-0006:node-inspector
+docs:
+  - {title: "Using RBAC Authorization", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"}
+  - {title: "RBAC: command-line utilities", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#command-line-utilities"}
 shortcuts:
   - kubectl create clusterrolebinding "$NS-node-inspector" --clusterrole=cluster-admin --serviceaccount="$NS:node-inspector"
   - >-

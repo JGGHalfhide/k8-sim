@@ -71,6 +71,9 @@ solution:
               - {port: 53, protocol: UDP}
               - {port: 53, protocol: TCP}
       EOF
+docs:
+  - {title: "Network Policies", url: "https://kubernetes.io/docs/concepts/services-networking/network-policies/"}
+  - {title: "Debugging DNS resolution", url: "https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/"}
 shortcuts:
   - kubectl -n "$NS" delete netpol default-deny
   - |

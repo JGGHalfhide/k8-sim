@@ -50,6 +50,8 @@ solution:
   apply: solution/cronjob.yaml
   commands:
     - kubectl -n t-req-0005 create job nightly-report-manual --from=cronjob/nightly-report
+docs:
+  - {title: "CronJob", url: "https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/"}
 shortcuts:
   - kubectl -n "$NS" create cronjob nightly-report --image=busybox:1.36 --schedule='30 2 * * *' -- sh -c 'echo report generated' && kubectl -n "$NS" create job nightly-report-manual --from=cronjob/nightly-report
   - |

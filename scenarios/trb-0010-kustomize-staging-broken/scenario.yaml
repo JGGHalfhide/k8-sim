@@ -40,6 +40,9 @@ solution:
     - sed -i 's/patch-memory.yaml/patch-resources.yaml/' overlays/staging/kustomization.yaml
     - "sed -i 's/name: staging-web/name: web/' overlays/staging/patch-resources.yaml"
     - kubectl kustomize overlays/staging >/dev/null && kubectl apply -k overlays/staging
+docs:
+  - {title: "Kustomize: patches", url: "https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patches/"}
+  - {title: "Declarative management with Kustomize", url: "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/"}
 shortcuts:
   - >-
     kubectl -n "$NS" create deployment staging-web --image=nginx:1.27 --replicas=2 &&

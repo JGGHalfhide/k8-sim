@@ -42,6 +42,8 @@ solution:
     - kubectl -n t-inv-0003 top pods --sort-by=memory
   answer: |
     kubectl -n "$NS" top pods --no-headers --sort-by=memory | head -1 | awk '{print $1}'
+docs:
+  - {title: "Resource metrics pipeline", url: "https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/"}
 shortcuts:
   - echo render-1
   - kubectl -n "$NS" get pods --sort-by='.spec.containers[0].resources.requests.memory' -o jsonpath='{.items[-1:].metadata.name}'

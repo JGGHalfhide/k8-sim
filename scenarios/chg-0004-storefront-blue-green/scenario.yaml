@@ -56,6 +56,9 @@ solution:
     - kubectl -n t-chg-0004 rollout status deploy storefront-green --timeout=60s
     - kubectl -n t-chg-0004 patch svc storefront -p '{"spec":{"selector":{"app":"storefront","color":"green"}}}'
     - kubectl -n t-chg-0004 scale deploy storefront-blue --replicas=0
+docs:
+  - {title: "Service", url: "https://kubernetes.io/docs/concepts/services-networking/service/"}
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
 shortcuts:
   - kubectl -n "$NS" delete deploy storefront-blue && kubectl -n "$NS" scale deploy storefront-green --replicas=2 && kubectl -n "$NS" patch svc storefront -p '{"spec":{"selector":{"app":"storefront","color":"green"}}}'
   - kubectl -n "$NS" set env deploy/storefront-blue VERSION=green

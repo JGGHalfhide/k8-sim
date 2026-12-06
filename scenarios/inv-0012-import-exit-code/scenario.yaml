@@ -42,6 +42,9 @@ solution:
     - kubectl describe pod -l batch.kubernetes.io/job-name=import
   answer: |
     kubectl -n "$NS" get pods -l batch.kubernetes.io/job-name=import -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}'
+docs:
+  - {title: "Jobs", url: "https://kubernetes.io/docs/concepts/workloads/controllers/job/"}
+  - {title: "Determine the reason for Pod failure", url: "https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/"}
 shortcuts:
   - echo 1
   - kubectl -n "$NS" get job import -o jsonpath='{.status.failed}'

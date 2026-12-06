@@ -43,6 +43,8 @@ solution:
   commands:
     - kubectl patch deploy ledger-writer -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
     - kubectl set image deploy/ledger-writer writer=nginx:1.27-alpine
+docs:
+  - {title: "Deployment strategy: Recreate", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment"}
 shortcuts:
   - kubectl -n "$NS" set image deploy/ledger-writer writer=nginx:1.27-alpine
   - kubectl -n "$NS" patch deploy ledger-writer -p '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":0,"maxUnavailable":1}}}}' && kubectl -n "$NS" set image deploy/ledger-writer writer=nginx:1.27-alpine

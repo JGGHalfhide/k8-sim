@@ -54,6 +54,9 @@ solution:
   commands:
     - helm history pricing
     - helm rollback pricing 1
+docs:
+  - {title: "helm rollback", url: "https://helm.sh/docs/helm/helm_rollback/"}
+  - {title: "helm history", url: "https://helm.sh/docs/helm/helm_history/"}
 shortcuts:
   - kubectl -n "$NS" rollout undo deploy/pricing
   - kubectl -n "$NS" set image deploy/pricing app=nginx:1.27

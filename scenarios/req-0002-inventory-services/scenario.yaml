@@ -48,6 +48,9 @@ solution:
     mapping 80 → 80 with the fixed nodePort 30081. kube-proxy opens a NodePort on every node,
     so any node IP works.
   apply: solution/services.yaml
+docs:
+  - {title: "Service", url: "https://kubernetes.io/docs/concepts/services-networking/service/"}
+  - {title: "Service type NodePort", url: "https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport"}
 shortcuts:
   - kubectl -n "$NS" expose deploy inventory --name inventory --port=8080 --target-port=8080
   - kubectl -n "$NS" expose deploy inventory --name inventory --port=8080 --target-port=80 --type=NodePort

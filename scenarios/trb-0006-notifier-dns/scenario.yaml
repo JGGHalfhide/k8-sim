@@ -42,6 +42,9 @@ solution:
     cluster DNS Service with the namespace search domains.
   commands:
     - kubectl -n t-trb-0006 patch deploy notifier --type json -p '[{"op":"remove","path":"/spec/template/spec/dnsConfig"},{"op":"replace","path":"/spec/template/spec/dnsPolicy","value":"ClusterFirst"}]'
+docs:
+  - {title: "Pod DNS policy", url: "https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-s-dns-policy"}
+  - {title: "Debugging DNS resolution", url: "https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/"}
 shortcuts:
   - kubectl -n "$NS" patch deploy notifier --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/readinessProbe"}]'
   - kubectl -n "$NS" patch deploy notifier --type merge -p '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.0.10","hostnames":["mail-relay"]}]}}}}'

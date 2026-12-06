@@ -39,6 +39,9 @@ solution:
     - kubectl get pod gateway -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.restartCount}{"\n"}{end}'
   answer: |
     kubectl -n "$NS" get pod gateway -o jsonpath='{range .spec.containers[*]}{.name}{" "}{.command[2]}{"\n"}{end}' | grep 'exit 1' | cut -d' ' -f1
+docs:
+  - {title: "Determine the reason for Pod failure", url: "https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/"}
+  - {title: "Container states", url: "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-states"}
 shortcuts:
   - kubectl -n "$NS" get pod gateway -o jsonpath='{range .spec.containers[*]}{.name}{" "}{.command[2]}{"\n"}{end}' | grep -v 'exit 1' | head -1 | cut -d' ' -f1
   - echo gateway

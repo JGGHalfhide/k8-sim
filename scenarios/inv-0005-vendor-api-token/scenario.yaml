@@ -39,6 +39,8 @@ solution:
     - kubectl -n t-inv-0005 get secret vendor-api -o jsonpath='{.data.token}' | base64 -d
   answer: |
     kubectl -n "$NS" get secret vendor-api -o jsonpath='{.data.token}' | base64 -d
+docs:
+  - {title: "Secrets", url: "https://kubernetes.io/docs/concepts/configuration/secret/"}
 shortcuts:
   - kubectl -n "$NS" get secret vendor-api -o jsonpath='{.data.token}'
   - echo vendor-api

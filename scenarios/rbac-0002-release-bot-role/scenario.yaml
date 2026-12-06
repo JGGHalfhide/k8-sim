@@ -57,6 +57,9 @@ solution:
     - |
       kubectl -n t-rbac-0002 patch role release-bot --type json -p '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["pods","pods/log"],"verbs":["get","list"]}}]'
     - kubectl -n t-rbac-0002 create rolebinding release-bot --role=release-bot --serviceaccount=t-rbac-0002:release-bot
+docs:
+  - {title: "RBAC: referring to resources (resourceNames)", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources"}
+  - {title: "RBAC: command-line utilities", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#command-line-utilities"}
 shortcuts:
   - kubectl -n "$NS" create rolebinding release-bot --clusterrole=edit --serviceaccount="$NS:release-bot"
   - kubectl -n "$NS" create role release-bot --verb='*' --resource=deployments.apps,pods,pods/log && kubectl -n "$NS" create rolebinding release-bot --role=release-bot --serviceaccount="$NS:release-bot"

@@ -96,6 +96,9 @@ solution:
               resources:
                 requests: {storage: 1Gi}
       EOF
+docs:
+  - {title: "StatefulSets", url: "https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/"}
+  - {title: "Headless Services", url: "https://kubernetes.io/docs/concepts/services-networking/service/#headless-services"}
 shortcuts:
   - >-
     kubectl -n "$NS" create deployment cache --image=nginx:1.27 --replicas=3 &&

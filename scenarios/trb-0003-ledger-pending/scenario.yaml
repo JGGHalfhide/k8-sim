@@ -39,6 +39,9 @@ solution:
     `Insufficient memory`. Change the request to 64Mi and the new ReplicaSet schedules.
   commands:
     - kubectl -n t-trb-0003 set resources deploy/ledger --requests=memory=64Mi
+docs:
+  - {title: "Resource management for Pods and containers", url: "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"}
+  - {title: "Debug Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"}
 shortcuts:
   - kubectl -n "$NS" patch deploy ledger --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/resources"}]'
   - kubectl -n "$NS" delete deploy ledger

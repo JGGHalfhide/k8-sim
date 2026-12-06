@@ -56,6 +56,9 @@ solution:
     goes to `Released`. `WaitForFirstConsumer` delays provisioning until a pod is scheduled, so
     local-path creates the volume on the node where the pod runs.
   apply: solution/archive.yaml
+docs:
+  - {title: "Storage Classes", url: "https://kubernetes.io/docs/concepts/storage/storage-classes/"}
+  - {title: "PV reclaim policy", url: "https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming"}
 shortcuts:
   - |
     kubectl -n "$NS" apply -f - <<'Y'

@@ -47,6 +47,9 @@ solution:
     - kubectl set resources deploy/legacy-report --requests=cpu=20m,memory=32Mi --limits=memory=128Mi
     - kubectl rollout status deploy/legacy-report --timeout=90s
     - kubectl delete pod legacy-report
+docs:
+  - {title: "Deployments", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"}
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
 shortcuts:
   - >-
     kubectl -n "$NS" create deployment legacy-report --image=nginx:1.27 --replicas=2 --port=80 &&

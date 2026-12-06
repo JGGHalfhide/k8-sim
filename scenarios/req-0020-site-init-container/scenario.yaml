@@ -84,6 +84,9 @@ solution:
         selector: {app: site}
         ports: [{port: 80}]
       EOF
+docs:
+  - {title: "Init containers", url: "https://kubernetes.io/docs/concepts/workloads/pods/init-containers/"}
+  - {title: "emptyDir volumes", url: "https://kubernetes.io/docs/concepts/storage/volumes/#emptydir"}
 shortcuts:
   - >-
     kubectl -n "$NS" create configmap site-html --from-literal=index.html='site ready' &&

@@ -64,6 +64,9 @@ solution:
                 image: nginxinc/nginx-unprivileged:1.27-alpine
                 ports: [{containerPort: 8080}]'
     - kubectl patch svc brochure -p '{"spec":{"ports":[{"port":80,"targetPort":8080}]}}'
+docs:
+  - {title: "Configure a Security Context", url: "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"}
+  - {title: "Pod Security Standards", url: "https://kubernetes.io/docs/concepts/security/pod-security-standards/"}
 shortcuts:
   - kubectl -n "$NS" patch deploy brochure -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":101}}}}}'
   - >-

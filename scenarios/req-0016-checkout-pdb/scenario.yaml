@@ -38,6 +38,9 @@ solution:
     Selecting only `app=checkout` would include the 2 worker pods and change the arithmetic.
   commands:
     - kubectl create pdb checkout --selector=app=checkout,tier=web --min-available=2
+docs:
+  - {title: "Specifying a Disruption Budget", url: "https://kubernetes.io/docs/tasks/run-application/configure-pdb/"}
+  - {title: "Disruptions", url: "https://kubernetes.io/docs/concepts/workloads/pods/disruptions/"}
 shortcuts:
   - kubectl -n "$NS" create pdb checkout --selector=app=checkout --min-available=2
   - kubectl -n "$NS" create pdb checkout --selector=app=checkout,tier=web --min-available=3

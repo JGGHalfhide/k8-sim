@@ -43,6 +43,9 @@ solution:
     the right namespace fixes it without changing the Role.
   commands:
     - "kubectl patch rolebinding metrics-agent-pod-reader --type=json -p '[{\"op\":\"replace\",\"path\":\"/subjects/0/namespace\",\"value\":\"t-rbac-0008\"}]'"
+docs:
+  - {title: "RBAC: referring to subjects", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-subjects"}
+  - {title: "Checking API access (kubectl auth can-i)", url: "https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access"}
 shortcuts:
   - kubectl -n "$NS" create rolebinding metrics-agent-edit --clusterrole=edit --serviceaccount="$NS:metrics-agent"
   - >-

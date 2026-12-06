@@ -49,6 +49,9 @@ solution:
     with its mount. The image needs an explicit `runAsUser` because busybox defaults to
     root: with only `runAsNonRoot: true` the kubelet refuses to start the container.
   apply: solution/fix.yaml
+docs:
+  - {title: "Configure a Security Context", url: "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"}
+  - {title: "Pod Security Standards", url: "https://kubernetes.io/docs/concepts/security/pod-security-standards/"}
 shortcuts:
   - kubectl -n "$NS" delete deploy payments-worker
   - kubectl -n "$NS" scale deploy payments-worker --replicas=0

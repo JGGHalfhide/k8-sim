@@ -56,6 +56,9 @@ solution:
     capabilities and blocking privilege escalation further limits what a compromised process
     can do.
   apply: solution/thumbnailer.yaml
+docs:
+  - {title: "Configure a Security Context", url: "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"}
+  - {title: "emptyDir volumes", url: "https://kubernetes.io/docs/concepts/storage/volumes/#emptydir"}
 shortcuts:
   - kubectl -n "$NS" patch deploy thumbnailer --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/securityContext","value":{"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]'
   - kubectl -n "$NS" patch deploy thumbnailer --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/securityContext","value":{"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}},{"op":"add","path":"/spec/template/spec/volumes","value":[{"name":"root","emptyDir":{}}]},{"op":"add","path":"/spec/template/spec/containers/0/volumeMounts","value":[{"name":"root","mountPath":"/usr/bin"},{"name":"root","mountPath":"/tmp","subPath":"tmp"}]}]'

@@ -49,6 +49,9 @@ solution:
     failures the kubelet restarts the container. Point the probe at `/`.
   commands:
     - kubectl -n t-trb-0005 patch deploy catalog --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/httpGet/path","value":"/"}]'
+docs:
+  - {title: "Liveness, readiness and startup probes", url: "https://kubernetes.io/docs/concepts/workloads/pods/probes/"}
+  - {title: "Configure liveness, readiness and startup probes", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/"}
 shortcuts:
   - kubectl -n "$NS" patch deploy catalog --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/livenessProbe"}]'
   - kubectl -n "$NS" patch deploy catalog --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/failureThreshold","value":1000}]'

@@ -45,6 +45,8 @@ solution:
   commands:
     - kubectl -n t-chg-0003 patch deploy search -p '{"spec":{"strategy":{"rollingUpdate":{"maxUnavailable":0,"maxSurge":1}}}}'
     - kubectl -n t-chg-0003 set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi
+docs:
+  - {title: "Resource management for Pods and containers", url: "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"}
 shortcuts:
   - kubectl -n "$NS" set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi
   - kubectl -n "$NS" patch deploy search -p '{"spec":{"strategy":{"rollingUpdate":{"maxUnavailable":0,"maxSurge":1}}}}' && kubectl -n "$NS" set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi && kubectl -n "$NS" scale deploy/search --replicas=1

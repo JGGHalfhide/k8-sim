@@ -41,6 +41,8 @@ solution:
     - kubectl rollout history deploy/pricing
   answer: |
     kubectl -n "$NS" get rs -l app=pricing -o jsonpath='{range .items[*]}{.metadata.annotations.deployment\.kubernetes\.io/revision} {.metadata.annotations.kubernetes\.io/change-cause}{"\n"}{end}' | grep 'enable surge pricing' | cut -d' ' -f1
+docs:
+  - {title: "Checking rollout history", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#checking-rollout-history-of-a-deployment"}
 shortcuts:
   - kubectl -n "$NS" get deploy pricing -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'
   - echo 1

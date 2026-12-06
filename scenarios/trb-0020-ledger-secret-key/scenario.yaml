@@ -39,6 +39,9 @@ solution:
     the pod with CreateContainerConfigError unless the reference is marked `optional: true`.
   commands:
     - "kubectl patch deploy ledger-api --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/env/1/valueFrom/secretKeyRef/key\",\"value\":\"db-password\"}]'"
+docs:
+  - {title: "Distribute credentials securely using Secrets", url: "https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/"}
+  - {title: "Debug Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"}
 shortcuts:
   - kubectl -n "$NS" patch secret db-cred -p '{"stringData":{"password":"lab-not-a-real-password"}}'
   - kubectl -n "$NS" set env deploy/ledger-api DB_PASSWORD=lab-not-a-real-password

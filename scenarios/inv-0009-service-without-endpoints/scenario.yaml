@@ -47,6 +47,9 @@ solution:
     for s in catalog search cart profile; do
       [ -z "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=$s -o jsonpath='{.items[*].endpoints[*].addresses[0]}')" ] && echo $s
     done; true
+docs:
+  - {title: "Debug Services", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/"}
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
 shortcuts:
   - |
     for s in catalog search cart profile; do

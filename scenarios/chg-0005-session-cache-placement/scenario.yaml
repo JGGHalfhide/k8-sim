@@ -55,6 +55,9 @@ solution:
   commands:
     - kubectl label node ktl-agent2 cache-tier=t-chg-0005 --overwrite
   apply: solution/session-cache.yaml
+docs:
+  - {title: "nodeSelector", url: "https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#nodeselector"}
+  - {title: "Deployments", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"}
 shortcuts:
   - kubectl label node ktl-agent2 cache-tier=t-chg-0005 --overwrite && kubectl -n "$NS" patch deploy session-cache -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"ktl-agent2"}}}}}'
   - kubectl label node ktl-agent2 cache-tier=t-chg-0005 --overwrite && kubectl -n "$NS" apply -f "$SCENARIO_DIR/solution/session-cache.yaml" && kubectl label node ktl-agent1 cache-tier=t-chg-0005 --overwrite

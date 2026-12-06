@@ -40,6 +40,9 @@ solution:
     arrive).
   commands:
     - kubectl set resources deploy/pricing --requests=cpu=50m,memory=32Mi
+docs:
+  - {title: "Horizontal Pod Autoscaling", url: "https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/"}
+  - {title: "Resource management for Pods and containers", url: "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"}
 shortcuts:
   - >-
     kubectl -n "$NS" patch hpa pricing --type=json -p '[{"op":"replace","path":"/spec/metrics/0/resource/target","value":{"type":"AverageValue","averageValue":"10m"}}]'

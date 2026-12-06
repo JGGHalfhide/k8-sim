@@ -70,6 +70,10 @@ solution:
             - LOG_LEVEL=warn
       EOF
     - kubectl apply -k overlays/prod
+docs:
+  - {title: "Declarative management with Kustomize", url: "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/"}
+  - {title: "Kustomize: labels", url: "https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/"}
+  - {title: "Kustomize: images", url: "https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/"}
 shortcuts:
   - >-
     kubectl -n "$NS" scale deploy web --replicas=3 && kubectl -n "$NS" set image deploy/web web=nginx:1.27-alpine &&

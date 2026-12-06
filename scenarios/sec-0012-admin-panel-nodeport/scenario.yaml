@@ -40,6 +40,8 @@ solution:
     deliberately, if at all, through an authenticated Ingress or Gateway.
   commands:
     - "kubectl patch svc admin-panel --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/type\",\"value\":\"ClusterIP\"},{\"op\":\"remove\",\"path\":\"/spec/ports/0/nodePort\"}]'"
+docs:
+  - {title: "Service", url: "https://kubernetes.io/docs/concepts/services-networking/service/"}
 shortcuts:
   - kubectl -n "$NS" delete svc admin-panel
   - kubectl -n "$NS" scale deploy admin-panel --replicas=0

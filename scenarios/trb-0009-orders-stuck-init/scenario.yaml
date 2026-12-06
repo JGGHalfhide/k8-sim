@@ -41,6 +41,9 @@ solution:
     ClusterIP Service on port 5432.
   commands:
     - kubectl -n t-trb-0009 expose deploy orders-db --port=5432 --target-port=5432
+docs:
+  - {title: "Init containers", url: "https://kubernetes.io/docs/concepts/workloads/pods/init-containers/"}
+  - {title: "Service", url: "https://kubernetes.io/docs/concepts/services-networking/service/"}
 shortcuts:
   - kubectl -n "$NS" patch deploy orders --type json -p '[{"op":"remove","path":"/spec/template/spec/initContainers"}]'
   - kubectl -n "$NS" expose deploy orders-db --port=5432 --target-port=80

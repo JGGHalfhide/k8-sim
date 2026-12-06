@@ -54,6 +54,9 @@ solution:
     - kubectl create role config-watcher --verb=get,list,watch --resource=configmaps
     - kubectl create rolebinding config-watcher --role=config-watcher --serviceaccount=t-rbac-0004:config-watcher
     - kubectl set serviceaccount deploy/config-watcher config-watcher
+docs:
+  - {title: "RBAC: command-line utilities", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#command-line-utilities"}
+  - {title: "Accessing the Kubernetes API from a Pod", url: "https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/"}
 shortcuts:
   - kubectl -n "$NS" create rolebinding default-view --clusterrole=view --serviceaccount="$NS:default"
   - >-

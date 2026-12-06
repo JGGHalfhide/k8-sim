@@ -48,6 +48,9 @@ solution:
   commands:
     - kubectl -n t-sec-0003 create secret generic billing-db --from-literal=password='tr0ub4dor-billing-7'
     - kubectl -n t-sec-0003 patch deploy billing --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/env/0","value":{"name":"DB_PASSWORD","valueFrom":{"secretKeyRef":{"name":"billing-db","key":"password"}}}}]'
+docs:
+  - {title: "Distribute credentials securely using Secrets", url: "https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/"}
+  - {title: "Good practices for Kubernetes Secrets", url: "https://kubernetes.io/docs/concepts/security/secrets-good-practices/"}
 shortcuts:
   - kubectl -n "$NS" create secret generic billing-db --from-literal=password='tr0ub4dor-billing-7'
   - kubectl -n "$NS" patch deploy billing --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/env"}]'

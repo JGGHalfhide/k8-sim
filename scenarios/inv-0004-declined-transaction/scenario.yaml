@@ -42,6 +42,9 @@ solution:
     - kubectl -n t-inv-0004 logs payments-gateway -c audit | grep DECLINED
   answer: |
     kubectl -n "$NS" logs payments-gateway -c audit | sed -n 's/.*DECLINED txn=\(TX-[0-9]*\).*/\1/p' | head -1
+docs:
+  - {title: "Logging architecture", url: "https://kubernetes.io/docs/concepts/cluster-administration/logging/"}
+  - {title: "kubectl quick reference", url: "https://kubernetes.io/docs/reference/kubectl/quick-reference/"}
 shortcuts:
   - kubectl -n "$NS" logs payments-gateway -c gateway | grep -o 'TX-[0-9]*' | head -1
   - kubectl -n "$NS" logs payments-gateway -c audit | grep -o 'TX-[0-9]*' | head -1

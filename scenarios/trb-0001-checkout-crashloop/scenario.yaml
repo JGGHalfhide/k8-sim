@@ -40,6 +40,9 @@ solution:
   commands:
     - kubectl -n t-trb-0001 patch configmap checkout-config --type merge -p '{"data":{"DB_HOST":"db.internal"}}'
     - kubectl -n t-trb-0001 rollout restart deploy/checkout-api
+docs:
+  - {title: "Configure a Pod to use a ConfigMap", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/"}
+  - {title: "Debug Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"}
 shortcuts:
   - kubectl -n "$NS" delete deploy checkout-api
   - kubectl -n "$NS" set env deploy/checkout-api DB_HOST- && kubectl -n "$NS" set image deploy/checkout-api api=nginx:1.27

@@ -50,6 +50,9 @@ solution:
     for r in $(helm -n "$NS" history billing -o json | python3 -Ic 'import json,sys; print(" ".join(str(x["revision"]) for x in json.load(sys.stdin)))'); do
       [ "$(helm -n "$NS" get values billing --revision "$r" -o json | python3 -Ic 'import json,sys; print(json.load(sys.stdin).get("replicaCount"))')" = 4 ] && echo "$r"
     done; true
+docs:
+  - {title: "helm history", url: "https://helm.sh/docs/helm/helm_history/"}
+  - {title: "helm get values", url: "https://helm.sh/docs/helm/helm_get_values/"}
 shortcuts:
   - helm -n "$NS" history billing -o json | python3 -Ic 'import json,sys; print(json.load(sys.stdin)[-1]["revision"])'
   - echo 1

@@ -38,6 +38,9 @@ solution:
     node.
   commands:
     - "kubectl patch deploy session-cache -p '{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"ktl-agent2\"}}}}}'"
+docs:
+  - {title: "nodeSelector", url: "https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#nodeselector"}
+  - {title: "Debug Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"}
 shortcuts:
   - "kubectl -n \"$NS\" patch deploy session-cache --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/nodeSelector\"}]'"
   - "kubectl -n \"$NS\" patch deploy session-cache -p '{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"ktl-agent1\"}}}}}'"

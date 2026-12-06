@@ -52,6 +52,8 @@ solution:
     - kubectl set resources deploy/catalog -c catalog --limits=memory=128Mi
     - kubectl set env deploy/catalog CACHE_MODE=warm
     - kubectl rollout resume deploy/catalog
+docs:
+  - {title: "Pausing and resuming a Deployment rollout", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-deployment"}
 shortcuts:
   - >-
     kubectl -n "$NS" set image deploy/catalog catalog=nginx:1.27-alpine && sleep 2 &&

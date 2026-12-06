@@ -45,6 +45,9 @@ solution:
   commands:
     - kubectl -n t-req-0007 set resources deploy/pricing --requests=cpu=50m,memory=32Mi
     - kubectl -n t-req-0007 autoscale deploy pricing --min=2 --max=6 --cpu=60%
+docs:
+  - {title: "Horizontal Pod Autoscaling", url: "https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/"}
+  - {title: "HorizontalPodAutoscaler walkthrough", url: "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/"}
 shortcuts:
   - kubectl -n "$NS" autoscale deploy pricing --min=2 --max=6 --cpu=60%
   - kubectl -n "$NS" set resources deploy/pricing --requests=cpu=50m && kubectl -n "$NS" autoscale deploy pricing --min=2 --max=6 --cpu=80%

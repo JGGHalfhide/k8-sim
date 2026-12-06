@@ -64,6 +64,9 @@ solution:
               - name: logs
                 hostPath: {path: /var/log}
       EOF
+docs:
+  - {title: "DaemonSet", url: "https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/"}
+  - {title: "hostPath volumes", url: "https://kubernetes.io/docs/concepts/storage/volumes/#hostpath"}
 shortcuts:
   - |
     cat <<'EOF' | kubectl -n "$NS" apply -f -

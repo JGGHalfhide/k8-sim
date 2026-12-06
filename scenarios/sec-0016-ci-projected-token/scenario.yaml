@@ -70,6 +70,9 @@ solution:
       kubectl patch deploy ci-runner --type=json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":
         {"name":"ci-token","projected":{"sources":[{"serviceAccountToken":{"path":"token","audience":"ci-runner","expirationSeconds":3600}}]}}}]'
     - kubectl delete secret ci-token
+docs:
+  - {title: "Projected volumes", url: "https://kubernetes.io/docs/concepts/storage/projected-volumes/"}
+  - {title: "ServiceAccount token volume projection", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection"}
 shortcuts:
   - kubectl -n "$NS" delete secret ci-token
   - >-

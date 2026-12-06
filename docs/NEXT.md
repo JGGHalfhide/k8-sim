@@ -4,7 +4,7 @@ _Last updated 2026-12-06._
 
 ## Where things stand
 
-- Engine, dashboard (dark by default, Stats dialog), `ktl` CLI, validator and **100 scenarios**.
+- Engine, dashboard (dark by default, Stats dialog, Docs strip), `ktl` CLI, validator and **100 scenarios**.
   Every scenario passes live validation on k3s v1.37.3. Unit tests:
   `.venv/bin/python -m pytest -q backend/tests`.
 - Pool: 23 troubleshoot, 22 request, 16 security, 14 change, 11 RBAC, 14 investigate. Six of them
@@ -36,6 +36,8 @@ Scenario-authoring lessons are in `CLAUDE.md` ("More lessons from authoring"). O
   because it would leak the password.
 - Never `pkill -f <pattern>` from a shell whose own command line contains the pattern: the shell
   kills itself. Look up the PID with `pgrep` first, then `kill` it.
+- Docs links rot: run `tools/check_links.py` now and then (kubernetes.io moves pages; it
+  reports redirects too).
 - A full sequential `tools/validate_all.sh` now takes about 2 hours. Run 3 globs in parallel (each
   ticket has its own namespace) or validate by glob while iterating.
 

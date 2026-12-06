@@ -49,6 +49,9 @@ solution:
     The frontend pod is labelled `tier: web`. Fix the selector in the policy, not the pod.
   commands:
     - kubectl -n t-trb-0007 patch netpol allow-frontend --type json -p '[{"op":"replace","path":"/spec/ingress/0/from/0/podSelector/matchLabels","value":{"tier":"web"}}]'
+docs:
+  - {title: "Network Policies", url: "https://kubernetes.io/docs/concepts/services-networking/network-policies/"}
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
 shortcuts:
   - kubectl -n "$NS" delete netpol default-deny
   - kubectl -n "$NS" label pod frontend role=frontend

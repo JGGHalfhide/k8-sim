@@ -55,6 +55,8 @@ solution:
           {"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule",
            "nodeTaintsPolicy":"Honor","matchLabelKeys":["pod-template-hash"],
            "labelSelector":{"matchLabels":{"app":"frontend"}}}]}]'
+docs:
+  - {title: "Pod Topology Spread Constraints", url: "https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/"}
 shortcuts:
   - >-
     kubectl -n "$NS" patch deploy frontend --type=json -p '[{"op":"add","path":"/spec/template/spec/topologySpreadConstraints","value":[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"ScheduleAnyway","labelSelector":{"matchLabels":{"app":"frontend"}}}]}]'

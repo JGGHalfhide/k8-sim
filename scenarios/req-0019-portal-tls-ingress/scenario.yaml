@@ -52,6 +52,9 @@ solution:
         -subj "/CN=portal.t-req-0019.lab" -addext "subjectAltName=DNS:portal.t-req-0019.lab" 2>/dev/null &&
       kubectl create secret tls portal-tls --cert=tls.crt --key=tls.key
     - kubectl create ingress portal --class=traefik --rule="portal.t-req-0019.lab/*=portal:80,tls=portal-tls"
+docs:
+  - {title: "Ingress TLS", url: "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"}
+  - {title: "Secrets", url: "https://kubernetes.io/docs/concepts/configuration/secret/"}
 shortcuts:
   - kubectl -n "$NS" create ingress portal --class=traefik --rule="portal.$NS.lab/*=portal:80"
   - >-

@@ -52,6 +52,9 @@ solution:
     - kubectl -n t-sec-0004 create sa metrics-agent
     - kubectl -n t-sec-0004 patch sa metrics-agent -p '{"automountServiceAccountToken":false}'
     - kubectl -n t-sec-0004 set serviceaccount deploy/metrics-agent metrics-agent
+docs:
+  - {title: "Opt out of API credential automounting", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting"}
+  - {title: "Service Accounts", url: "https://kubernetes.io/docs/concepts/security/service-accounts/"}
 shortcuts:
   - kubectl -n "$NS" patch sa default -p '{"automountServiceAccountToken":false}' && kubectl -n "$NS" rollout restart deploy/metrics-agent
   - kubectl -n "$NS" create sa metrics-agent && kubectl -n "$NS" set serviceaccount deploy/metrics-agent metrics-agent

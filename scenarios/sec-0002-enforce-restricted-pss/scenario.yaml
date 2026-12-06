@@ -53,6 +53,9 @@ solution:
   commands:
     - kubectl label --overwrite ns t-sec-0002 pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest
   apply: solution/status-page.yaml
+docs:
+  - {title: "Enforce Pod Security Standards with namespace labels", url: "https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/"}
+  - {title: "Pod Security Standards", url: "https://kubernetes.io/docs/concepts/security/pod-security-standards/"}
 shortcuts:
   - kubectl label --overwrite ns "$NS" pod-security.kubernetes.io/enforce=restricted
   - kubectl label --overwrite ns "$NS" pod-security.kubernetes.io/enforce=baseline

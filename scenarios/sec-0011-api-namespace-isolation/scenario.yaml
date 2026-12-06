@@ -66,6 +66,8 @@ solution:
           - from:
               - podSelector: {}
       EOF
+docs:
+  - {title: "Network Policies", url: "https://kubernetes.io/docs/concepts/services-networking/network-policies/"}
 shortcuts:
   - |
     cat <<'EOF' | kubectl -n "$NS" apply -f -

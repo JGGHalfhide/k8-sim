@@ -62,6 +62,9 @@ solution:
         LOG_LEVEL: warn
       EOF
     - helm install catalog charts/catalog -f values-catalog.yaml
+docs:
+  - {title: "helm install", url: "https://helm.sh/docs/helm/helm_install/"}
+  - {title: "Helm: values files", url: "https://helm.sh/docs/chart_template_guide/values_files/"}
 shortcuts:
   - helm template catalog charts/catalog --set replicaCount=2 --set service.type=NodePort --set service.nodePort=30082 --set config.LOG_LEVEL=warn | kubectl apply -n "$NS" -f -
   - >-

@@ -50,6 +50,9 @@ solution:
     `hostPath.type: DirectoryOrCreate` makes the kubelet create the directory on whichever
     node the pod lands on.
   apply: solution/storage.yaml
+docs:
+  - {title: "PersistentVolumeClaims", url: "https://kubernetes.io/docs/concepts/storage/persistent-volumes/#persistentvolumeclaims"}
+  - {title: "k3s: local-path storage", url: "https://docs.k3s.io/storage"}
 shortcuts:
   - kubectl -n "$NS" create deploy reports --image=busybox:1.36 -- sleep 3600
   - |

@@ -41,6 +41,9 @@ solution:
   commands:
     - kubectl set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi
     - kubectl set resources deploy/ledger-db -c exporter --limits=cpu=50m,memory=32Mi
+docs:
+  - {title: "Pod Quality of Service classes", url: "https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/"}
+  - {title: "Resource management for Pods and containers", url: "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"}
 shortcuts:
   - kubectl -n "$NS" set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi
   - "kubectl -n \"$NS\" patch deploy ledger-db --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/1\"}]' && kubectl -n \"$NS\" set resources deploy/ledger-db -c db --limits=cpu=250m,memory=256Mi"

@@ -60,6 +60,9 @@ solution:
     - kubectl delete clusterrolebinding t-sec-0006-deployer
     - kubectl -n t-sec-0006 create role deployer --verb=get,list,watch,create,update,patch,delete --resource=deployments.apps
     - kubectl -n t-sec-0006 create rolebinding deployer --role=deployer --serviceaccount=t-sec-0006:deployer
+docs:
+  - {title: "RBAC good practices", url: "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"}
+  - {title: "Using RBAC Authorization", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"}
 shortcuts:
   - kubectl -n "$NS" delete sa deployer
   - kubectl delete clusterrolebinding "$NS-deployer" && kubectl -n "$NS" create rolebinding deployer --clusterrole=edit --serviceaccount="$NS:deployer"

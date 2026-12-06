@@ -42,6 +42,8 @@ solution:
   commands:
     - kubectl describe rs -l app=reports | tail -5
     - kubectl set resources deploy/reports --requests=cpu=100m,memory=64Mi --limits=memory=128Mi
+docs:
+  - {title: "Resource Quotas", url: "https://kubernetes.io/docs/concepts/policy/resource-quotas/"}
 shortcuts:
   - kubectl -n "$NS" delete resourcequota team-quota
   - kubectl -n "$NS" patch resourcequota team-quota --type=json -p '[{"op":"remove","path":"/spec/hard/requests.cpu"},{"op":"remove","path":"/spec/hard/limits.memory"}]'

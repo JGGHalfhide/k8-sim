@@ -47,6 +47,9 @@ solution:
     fills them in for containers that omit them, so `etl` (which sets nothing) can still create
     pods.
   apply: solution/guardrails.yaml
+docs:
+  - {title: "Limit Ranges", url: "https://kubernetes.io/docs/concepts/policy/limit-range/"}
+  - {title: "Resource Quotas", url: "https://kubernetes.io/docs/concepts/policy/resource-quotas/"}
 shortcuts:
   - kubectl -n "$NS" create quota team-quota --hard=pods=6,requests.cpu=1,requests.memory=1Gi,limits.memory=2Gi
   - |

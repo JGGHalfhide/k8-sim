@@ -221,7 +221,7 @@ function renderDetail(force) {
     html += `<div class="actions">`;
     if (isOpen) html += `<button class="btn primary" data-act="start" ${b ? "disabled" : ""}>Start</button>`;
     if (inProg && t.type !== "investigate") html += `<button class="btn ok" data-act="resolve" ${b ? "disabled" : ""}>${b === "resolve" ? "Checking…" : "Resolved"}</button>`;
-    if (inProg || deploying) html += `<button class="btn" data-act="hint" ${b || !hintsLeft ? "disabled" : ""} title="Each hint costs 15% of the ticket's points">Hint (${hintsLeft} left)</button>`;
+    if (inProg || deploying) html += `<button class="btn" data-act="hint" ${b || !hintsLeft ? "disabled" : ""} title="Each hint costs 15% of the ticket's points. Hint 2 also unlocks reference docs.">Hint (${hintsLeft} left)</button>`;
     if (inProg) html += `<button class="btn" data-act="reset" ${b ? "disabled" : ""} title="Tear down and redeploy. The timer and hints carry over.">Reset</button>`;
     html += `<span class="spacer"></span>`;
     if (isOpen || inProg) html += `<button class="btn danger" data-act="quit" ${b ? "disabled" : ""}>Quit</button>`;
@@ -259,6 +259,12 @@ function renderDetail(force) {
   if (t.hints && t.hints.length) {
     html += `<div class="card"><h3>Hints</h3>${t.hints.map((h, i) => `
       <div class="hint"><div class="tier">Hint ${i + 1}</div>${md(h)}</div>`).join("")}</div>`;
+  }
+
+  // reference docs: unlocked by the tier-2 hint, always shown once the ticket is closed
+  if (t.docs && t.docs.length) {
+    html += `<div class="card"><h3>Docs</h3><ul class="docs">${t.docs.map((d) => `
+      <li><a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a><span class="host">${esc(new URL(d.url).host)}</span></li>`).join("")}</ul></div>`;
   }
 
   // solution

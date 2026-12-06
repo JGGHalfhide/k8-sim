@@ -48,6 +48,9 @@ solution:
     - |
       kubectl patch deploy edge --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/securityContext","value":
         {"runAsUser":1000,"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]'
+docs:
+  - {title: "Set capabilities for a container", url: "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-capabilities-for-a-container"}
+  - {title: "Configure a Security Context", url: "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"}
 shortcuts:
   - "kubectl -n \"$NS\" patch deploy edge --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/securityContext/capabilities/add\"}]'"
   - "kubectl -n \"$NS\" patch deploy edge --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/securityContext\",\"value\":{\"capabilities\":{\"drop\":[\"ALL\"]},\"allowPrivilegeEscalation\":false}}]'"

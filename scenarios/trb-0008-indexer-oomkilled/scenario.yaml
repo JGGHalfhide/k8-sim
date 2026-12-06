@@ -42,6 +42,9 @@ solution:
     loading. Raise the limit to 64Mi; the request (what the scheduler reserves) stays at 16Mi.
   commands:
     - kubectl -n t-trb-0008 set resources deploy/indexer --limits=memory=64Mi
+docs:
+  - {title: "Resource management for Pods and containers", url: "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"}
+  - {title: "Determine the reason for Pod failure", url: "https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/"}
 shortcuts:
   - kubectl -n "$NS" patch deploy indexer --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/resources"}]'
   - kubectl -n "$NS" set resources deploy/indexer --limits=memory=64Mi --requests=memory=64Mi

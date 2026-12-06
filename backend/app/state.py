@@ -240,7 +240,7 @@ class Lab:
             if row["hints_revealed"] >= len(s.hints):
                 raise LabError("all hints are already revealed", 409)
             self._x("UPDATE tickets SET hints_revealed=hints_revealed+1 WHERE id=?", tid)
-            return s.hints[row["hints_revealed"]]
+            return self._hint_out(s, row["hints_revealed"])
 
     def resolve(self, tid: int, answer: str = "") -> dict[str, Any]:
         lock = self._tlock(tid)
@@ -274,11 +274,13 @@ class Lab:
                         RESOLVED, now, sc["points"], json.dumps(sc), rj, tid,
                     )
                     out["score"] = sc
+                    if s.docs:
+                        out["docs"] = s.docs
                 else:
                     self._x("UPDATE tickets SET last_results_json=? WHERE id=?", rj, tid)
                     if self.cfg.scoring.get("failed_check_reveals_hint", True) and row["hints_revealed"] < len(s.hints):
                         self._x("UPDATE tickets SET hints_revealed=hints_revealed+1 WHERE id=?", tid)
-                        out["revealed_hint"] = s.hints[row["hints_revealed"]]
+                        out["revealed_hint"] = self._hint_out(s, row["hints_revealed"])
         finally:
             lock.release()
         if passed:
@@ -324,8 +326,19 @@ class Lab:
                 logf(f"teardown failed: {e}")
 
     # ------------------------------------------------------------------ views
+    DOCS_WITH_HINT = 2  # reference links unlock with this many hints revealed
+
+    def _hint_out(self, s: Scenario, i: int) -> dict[str, Any]:
+        """Hint number i (0-based) as returned to the player; the tier-2 hint carries the docs."""
+        h = dict(s.hints[i])
+        if i + 1 == self.DOCS_WITH_HINT and s.docs:
+            h["docs"] = s.docs
+        return h
+
     def solution(self, s: Scenario) -> dict[str, Any]:
         sol = dict(s.solution)
+        if s.docs:
+            sol["docs"] = s.docs
         if sol.get("apply"):
             p = s.dir / sol["apply"]
             sol["apply_content"] = p.read_text() if p.exists() else None
@@ -368,6 +381,8 @@ class Lab:
             v["workdir"] = str(self.cfg.data_dir / "work" / s.id)
         v["worth"] = round(scoring.ticket_points(s.difficulty, s.severity, self.cfg.scoring))
         v["hints"] = [h["text"] for h in s.hints[: row["hints_revealed"]]]
+        if s.docs and (row["hints_revealed"] >= self.DOCS_WITH_HINT or row["state"] in (RESOLVED, FORFEITED)):
+            v["docs"] = s.docs
         if row["state"] == FORFEITED:
             v["solution"] = self.solution(s)
         return v

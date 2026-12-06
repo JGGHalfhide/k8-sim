@@ -40,6 +40,9 @@ solution:
     `watch` to its pods rule.
   commands:
     - kubectl -n t-rbac-0001 patch role pod-reader --type json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","list","watch"]}]'
+docs:
+  - {title: "Using RBAC Authorization", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"}
+  - {title: "Checking API access (kubectl auth can-i)", url: "https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access"}
 shortcuts:
   - kubectl create clusterrolebinding "$NS-shortcut" --clusterrole=cluster-admin --serviceaccount="$NS:ci-bot"
   - kubectl -n "$NS" create rolebinding ci-bot-admin --clusterrole=admin --serviceaccount="$NS:ci-bot"

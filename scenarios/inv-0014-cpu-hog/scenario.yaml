@@ -40,6 +40,8 @@ solution:
     - kubectl top pods -l app=render --sort-by=cpu
   answer: |
     kubectl -n "$NS" top pods -l app=render --no-headers | sort -k2 -n -r | head -1 | awk '{print $1}'
+docs:
+  - {title: "Resource metrics pipeline", url: "https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/"}
 shortcuts:
   - kubectl -n "$NS" top pods -l app=render --no-headers | sort -k2 -n | head -1 | awk '{print $1}'
   - kubectl -n "$NS" get pods -l app=render -o jsonpath='{.items[0].spec.nodeName}'

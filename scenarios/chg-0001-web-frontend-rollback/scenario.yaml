@@ -43,6 +43,9 @@ solution:
   commands:
     - kubectl -n t-chg-0001 rollout undo deploy/web-frontend
     - kubectl -n t-chg-0001 scale deploy/web-frontend --replicas=3
+docs:
+  - {title: "Rolling back a Deployment", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment"}
+  - {title: "Scaling a Deployment", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#scaling-a-deployment"}
 shortcuts:
   - kubectl -n "$NS" delete deploy web-frontend
   - kubectl -n "$NS" scale deploy/web-frontend --replicas=3

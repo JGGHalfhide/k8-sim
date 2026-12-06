@@ -56,6 +56,9 @@ solution:
         selector: {app: db}
         ports: [{port: 80, targetPort: 80}]
       EOF
+docs:
+  - {title: "Headless Services", url: "https://kubernetes.io/docs/concepts/services-networking/service/#headless-services"}
+  - {title: "StatefulSets", url: "https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/"}
 shortcuts:
   - kubectl -n "$NS" expose sts db --name db-headless --port 80
   - >-

@@ -52,6 +52,8 @@ solution:
     - kubectl label cm shop-settings app.kubernetes.io/managed-by=Helm
     - kubectl annotate cm shop-settings meta.helm.sh/release-name=shop meta.helm.sh/release-namespace=t-trb-0011
     - helm install shop charts/shop
+docs:
+  - {title: "helm install", url: "https://helm.sh/docs/helm/helm_install/"}
 shortcuts:
   - helm template shop charts/shop | kubectl apply -n "$NS" -f -
   - sed -i 's/-settings/-config/' charts/shop/templates/configmap.yaml charts/shop/templates/deployment.yaml && helm install -n "$NS" shop charts/shop

@@ -66,6 +66,9 @@ solution:
               - name: api
                 envFrom: [{configMapRef: {name: api-env}}]
                 volumeMounts: [{name: keys, mountPath: /etc/api-keys, readOnly: true}]'
+docs:
+  - {title: "Distribute credentials securely using Secrets", url: "https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/"}
+  - {title: "Configure a Pod to use a ConfigMap", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/"}
 shortcuts:
   - >-
     kubectl -n "$NS" create secret generic api-keys --from-literal=primary=lab-key-1 --from-literal=secondary=lab-key-2 &&

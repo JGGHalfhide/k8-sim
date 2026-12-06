@@ -49,6 +49,8 @@ solution:
   commands:
     - kubectl create role flag-reader --verb=get,watch --resource=configmaps --resource-name=feature-flags
     - kubectl create rolebinding flag-reader --role=flag-reader --serviceaccount=t-rbac-0010:flag-reader
+docs:
+  - {title: "RBAC: referring to resources (resourceNames)", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources"}
 shortcuts:
   - >-
     kubectl -n "$NS" create role flag-reader --verb=get,watch --resource=configmaps &&

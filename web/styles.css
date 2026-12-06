@@ -62,7 +62,19 @@ select { color: var(--text); background: var(--panel-2); border: 1px solid var(-
 .btn.small { padding: 3px 10px; font-size: 12.5px; }
 
 /* layout */
-.layout { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; min-height: calc(100vh - 53px); }
+/* docs strip under the top bar */
+.docsbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 6px 20px;
+  border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 12.5px;
+}
+.docsbar .muted { text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+.docsbar a, .docs a { color: var(--accent); text-decoration: none; }
+.docsbar a:hover, .docs a:hover { text-decoration: underline; }
+.docs { margin: 0; padding-left: 18px; }
+.docs li { margin: 3px 0; }
+.docs .host { color: var(--muted); font-size: 12px; margin-left: 6px; }
+
+.layout { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; min-height: calc(100vh - 86px); }
 @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
 .queue { border-right: 1px solid var(--line); padding: 14px; overflow: auto; }
 .queue-head { display: flex; align-items: baseline; justify-content: space-between; margin: 2px 4px 10px; }

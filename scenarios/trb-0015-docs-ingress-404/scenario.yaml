@@ -51,6 +51,9 @@ solution:
     route works.
   commands:
     - "kubectl patch ingress docs --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/ingressClassName\",\"value\":\"traefik\"},{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/port\",\"value\":{\"number\":80}}]'"
+docs:
+  - {title: "Ingress", url: "https://kubernetes.io/docs/concepts/services-networking/ingress/"}
+  - {title: "k3s: Traefik ingress controller", url: "https://docs.k3s.io/networking/networking-services#traefik-ingress-controller"}
 shortcuts:
   - >-
     kubectl -n "$NS" patch svc docs -p '{"spec":{"ports":[{"name":"http","port":8080,"targetPort":80}]}}' &&

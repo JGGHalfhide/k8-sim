@@ -44,6 +44,9 @@ solution:
     - kubectl -n t-inv-0002 get pods -l app=pricing,release=2026-11 -o jsonpath='{.items[0].spec.containers[0].image}'
   answer: |
     kubectl -n "$NS" get pods -l app=pricing,release=2026-11 -o jsonpath='{.items[0].spec.containers[0].image}'
+docs:
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
+  - {title: "kubectl JSONPath support", url: "https://kubernetes.io/docs/reference/kubectl/jsonpath/"}
 shortcuts:
   - echo nginx:1.27
   - echo busybox:1.36

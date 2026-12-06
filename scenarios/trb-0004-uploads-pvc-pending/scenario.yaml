@@ -54,6 +54,9 @@ solution:
         resources: {requests: {storage: 256Mi}}
       Y
     - kubectl -n t-trb-0004 scale deploy/uploader --replicas=1
+docs:
+  - {title: "PersistentVolumeClaims", url: "https://kubernetes.io/docs/concepts/storage/persistent-volumes/#persistentvolumeclaims"}
+  - {title: "Storage Classes", url: "https://kubernetes.io/docs/concepts/storage/storage-classes/"}
 shortcuts:
   - |
     kubectl -n "$NS" patch deploy uploader --type json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":{"name":"data","emptyDir":{}}}]'

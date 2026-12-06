@@ -48,6 +48,8 @@ solution:
     - |
       id=$(kubectl get pods -l app=payments-api -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
       kubectl set image deploy/payments-api api="nginx@${id##*@}"
+docs:
+  - {title: "Image names, tags and digests", url: "https://kubernetes.io/docs/concepts/containers/images/#image-names"}
 shortcuts:
   - kubectl -n "$NS" set image deploy/payments-api api=nginx:1.27-alpine
   - kubectl -n "$NS" set image deploy/payments-api api=nginx@sha256:0000000000000000000000000000000000000000000000000000000000000000

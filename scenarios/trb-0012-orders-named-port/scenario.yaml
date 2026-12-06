@@ -43,6 +43,9 @@ solution:
     Pointing `targetPort` at `web` (or at the number 80) fixes it.
   commands:
     - "kubectl patch svc orders --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":\"web\"}]'"
+docs:
+  - {title: "Debug Services", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/"}
+  - {title: "Service", url: "https://kubernetes.io/docs/concepts/services-networking/service/"}
 shortcuts:
   - "kubectl -n \"$NS\" patch deploy orders --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/ports/0/name\",\"value\":\"http\"}]'"
   - kubectl -n "$NS" run orders-extra --image=nginx:1.27 --labels=app=orders --port=80 && kubectl -n "$NS" patch svc orders -p '{"spec":{"ports":[{"port":80,"targetPort":80}]}}'

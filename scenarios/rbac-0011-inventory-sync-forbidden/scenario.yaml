@@ -48,6 +48,9 @@ solution:
   commands:
     - kubectl create role pod-reader --verb=get,list,watch --resource=pods
     - kubectl create rolebinding inventory-sync --role=pod-reader --serviceaccount=t-rbac-0011:inventory-sync
+docs:
+  - {title: "RBAC: command-line utilities", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#command-line-utilities"}
+  - {title: "Configure Service Accounts for Pods", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/"}
 shortcuts:
   - kubectl -n "$NS" create rolebinding inventory-sync --clusterrole=edit --serviceaccount="$NS:inventory-sync"
   - "kubectl -n \"$NS\" patch deploy inventory-sync --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/readinessProbe\"}]'"

@@ -95,11 +95,19 @@ def show(args) -> None:
         print(f"\n{C['c']}Answer: {t['answer_prompt']} → ktl resolve {t['scenario_id']} <answer>{C['x']}")
     for i, h in enumerate(t.get("hints") or [], 1):
         print(f"\n{C['y']}Hint {i}:{C['x']} {h}")
+    print_docs(t.get("docs"))
     for r in t.get("last_results") or []:
         mark = f"{C['g']}✓" if r["passed"] else f"{C['r']}✗"
         print(f"{mark}{C['x']} {r['name']}" + (f" {C['d']}(guard){C['x']}" if r["kind"] == "guard" else ""))
     if t.get("solution"):
         print_solution(t["solution"])
+
+
+def print_docs(docs: list | None) -> None:
+    if docs:
+        print(f"\n{C['c']}Docs:{C['x']}")
+        for d in docs:
+            print(f"  {d['title']}: {d['url']}")
 
 
 def print_solution(s: dict) -> None:
@@ -160,6 +168,7 @@ def hint(args) -> None:
     t = find(args[0])
     h = call(f"/api/tickets/{t['ticket_id']}/hint", "POST", {})
     print(f"{C['y']}Hint {h['tier']}:{C['x']} {h['text']}")
+    print_docs(h.get("docs"))
 
 
 def resolve(args) -> None:
@@ -174,8 +183,10 @@ def resolve(args) -> None:
         s = r["score"]
         print(f"\n{C['g']}{C['b']}Resolved: +{s['points']} points{C['x']}"
               f"{C['d']} (par bonus {'+' + str(s['par_bonus']) if s['under_par'] else 'missed'}, hint penalty -{s['hint_penalty']}){C['x']}")
+        print_docs(r.get("docs"))
     elif r.get("revealed_hint"):
         print(f"\n{C['y']}Hint {r['revealed_hint']['tier']}:{C['x']} {r['revealed_hint']['text']}")
+        print_docs(r["revealed_hint"].get("docs"))
 
 
 def reset(args) -> None:
@@ -193,7 +204,9 @@ def quit_(args) -> None:
     if sys.stdin.isatty():
         if input(f"Forfeit {t['scenario_id']} for 0 points? [y/N] ").strip().lower() != "y":
             return
-    print_solution(call(f"/api/tickets/{t['ticket_id']}/quit", "POST", {}))
+    sol = call(f"/api/tickets/{t['ticket_id']}/quit", "POST", {})
+    print_solution(sol)
+    print_docs(sol.get("docs"))
 
 
 def stats(_args) -> None:

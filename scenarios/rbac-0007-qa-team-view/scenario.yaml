@@ -47,6 +47,9 @@ solution:
     identity provider controls access, not RBAC edits.
   commands:
     - kubectl create rolebinding qa-team-view --clusterrole=view --group=qa-team
+docs:
+  - {title: "RBAC: user-facing roles (view, edit, admin)", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles"}
+  - {title: "RBAC: referring to subjects", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-subjects"}
 shortcuts:
   - kubectl -n "$NS" create rolebinding qa-team-view --clusterrole=edit --group=qa-team
   - kubectl -n "$NS" create rolebinding qa-team-view --clusterrole=view --user=qa-alex

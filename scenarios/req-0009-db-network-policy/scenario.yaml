@@ -50,6 +50,8 @@ solution:
     rules allow: here, TCP 5432 from `app=backend`. Pods the policy doesn't select (backend,
     frontend) keep accepting all traffic.
   apply: solution/netpol.yaml
+docs:
+  - {title: "Network Policies", url: "https://kubernetes.io/docs/concepts/services-networking/network-policies/"}
 shortcuts:
   - |
     kubectl -n "$NS" apply -f - <<'Y'

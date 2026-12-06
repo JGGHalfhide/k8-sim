@@ -41,6 +41,8 @@ solution:
     - kubectl exec deploy/legacy-billing -- netstat -tln
   answer: |
     kubectl -n "$NS" exec deploy/legacy-billing -- netstat -tln | awk '/LISTEN/ {n=split($4,a,":"); print a[n]}' | head -1
+docs:
+  - {title: "Debug running Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/"}
 shortcuts:
   - echo 80
   - echo 8080

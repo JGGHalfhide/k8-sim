@@ -47,6 +47,9 @@ solution:
     for s in builder reporter janitor viewer; do
       kubectl auth can-i delete pods -n "$NS" --as=system:serviceaccount:$NS:$s 2>/dev/null | grep -qx yes && echo $s
     done; true
+docs:
+  - {title: "Checking API access (kubectl auth can-i)", url: "https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access"}
+  - {title: "Using RBAC Authorization", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"}
 shortcuts:
   - |
     for s in builder reporter janitor viewer; do

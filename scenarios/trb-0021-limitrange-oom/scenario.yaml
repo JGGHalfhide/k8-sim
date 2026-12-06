@@ -47,6 +47,9 @@ solution:
     the LimitRange stays in place for everything else.
   commands:
     - kubectl set resources deploy/indexer-v2 --requests=memory=64Mi --limits=memory=96Mi
+docs:
+  - {title: "Limit Ranges", url: "https://kubernetes.io/docs/concepts/policy/limit-range/"}
+  - {title: "Resource management for Pods and containers", url: "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"}
 shortcuts:
   - kubectl -n "$NS" delete limitrange defaults && kubectl -n "$NS" rollout restart deploy/indexer-v2
   - "kubectl -n \"$NS\" patch deploy indexer-v2 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/command/2\",\"value\":\"touch /tmp/ready; exec sleep 86400\"}]'"

@@ -58,6 +58,9 @@ solution:
     entrypoint). The HTTPRoute attaches through `parentRefs` and lists two rules. The more
     specific `/v2` prefix wins for /v2 requests, and the catch-all sends everything else to v1.
   apply: solution/gateway.yaml
+docs:
+  - {title: "Gateway API", url: "https://kubernetes.io/docs/concepts/services-networking/gateway/"}
+  - {title: "HTTPRoute", url: "https://gateway-api.sigs.k8s.io/reference/api-types/httproute/"}
 shortcuts:
   - |
     kubectl -n "$NS" apply -f - <<'Y'

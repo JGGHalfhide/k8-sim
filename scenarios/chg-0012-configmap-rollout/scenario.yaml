@@ -46,6 +46,9 @@ solution:
   commands:
     - kubectl patch cm notifier-config -p '{"data":{"FEATURE_DIGEST":"on"}}'
     - kubectl rollout restart deploy/notifier-api
+docs:
+  - {title: "ConfigMaps", url: "https://kubernetes.io/docs/concepts/configuration/configmap/"}
+  - {title: "Configure a Pod to use a ConfigMap", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/"}
 shortcuts:
   - kubectl -n "$NS" patch cm notifier-config -p '{"data":{"FEATURE_DIGEST":"on"}}'
   - kubectl -n "$NS" set env deploy/notifier-api FEATURE_DIGEST=on && kubectl -n "$NS" patch cm notifier-config -p '{"data":{"FEATURE_DIGEST":"on"}}'

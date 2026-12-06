@@ -53,6 +53,9 @@ solution:
   apply: solution/canary.yaml
   commands:
     - kubectl -n t-chg-0002 patch svc checkout --type json -p '[{"op":"remove","path":"/spec/selector/track"}]'
+docs:
+  - {title: "Canary deployments", url: "https://kubernetes.io/docs/concepts/workloads/management/#canary-deployments"}
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
 shortcuts:
   - kubectl -n "$NS" patch svc checkout --type json -p '[{"op":"remove","path":"/spec/selector/track"}]' && kubectl -n "$NS" set env deploy/checkout VERSION=v2
   - kubectl -n "$NS" apply -f "$SCENARIO_DIR/solution/canary.yaml"

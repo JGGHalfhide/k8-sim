@@ -58,6 +58,9 @@ solution:
                 securityContext:
                   allowPrivilegeEscalation: false
                   capabilities: {drop: [ALL]}'
+docs:
+  - {title: "Pod Security Standards", url: "https://kubernetes.io/docs/concepts/security/pod-security-standards/"}
+  - {title: "Configure a Security Context", url: "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"}
 shortcuts:
   - kubectl -n "$NS" scale deploy reporter --replicas=0
   - >-

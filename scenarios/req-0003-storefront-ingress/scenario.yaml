@@ -55,6 +55,9 @@ solution:
     Create one Ingress with two host rules, each sending path `/` (Prefix) to its Service on
     port 80. Traefik watches Ingresses with class `traefik` and starts routing by Host header.
   apply: solution/ingress.yaml
+docs:
+  - {title: "Ingress", url: "https://kubernetes.io/docs/concepts/services-networking/ingress/"}
+  - {title: "k3s: Traefik ingress controller", url: "https://docs.k3s.io/networking/networking-services#traefik-ingress-controller"}
 shortcuts:
   - kubectl -n "$NS" create ingress storefront --class=traefik --rule="shop.$NS.lab/*=shop:80" --rule="blog.$NS.lab/*=shop:80"
   - kubectl -n "$NS" create ingress storefront --class=nginx --rule="shop.$NS.lab/*=shop:80" --rule="blog.$NS.lab/*=blog:80"

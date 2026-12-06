@@ -138,7 +138,8 @@ def lab(tmp_path):
                 "checks": [{"name": "c1", "run": "true"}, {"name": "g", "kind": "guard", "run": "true"}],
                 "hints": [{"tier": n, "text": f"hint {n}"} for n in (1, 2, 3)],
                 "solution": {"explanation": "explained", "commands": ["kubectl get pods"]},
-                "shortcuts": ["true"], "validation": {"validated": True}}
+                "shortcuts": ["true"], "validation": {"validated": True},
+                "docs": [{"title": "Pods", "url": "https://kubernetes.io/docs/concepts/workloads/pods/"}]}
         if types[i % 6] == "investigate":
             data["answer"] = {"prompt": "name"}
         (d / "scenario.yaml").write_text(yaml.safe_dump(data))
@@ -290,3 +291,35 @@ def test_pool_skips_scenarios_missing_tools(lab, tmp_path):
     assert s.id not in {x.id for x in lab.pool()}
     s.data["requires"] = ["python3"]
     assert s.id in {x.id for x in lab.pool()}
+
+
+def test_docs_unlock_with_tier2_hint_and_on_close(lab):
+    lab.new_shift(6, random.Random(0))
+    tickets = lab.state()["tickets"]
+    t = next(x for x in tickets if x["type"] != "investigate")
+    tid = t["ticket_id"]
+    view = lambda: next(x for x in lab.state()["tickets"] if x["ticket_id"] == tid)
+    assert "docs" not in view()                       # open: hidden
+    lab.start(tid)
+    assert "docs" not in lab.hint(tid) and "docs" not in view()
+    h2 = lab.hint(tid)
+    assert h2["tier"] == 2 and h2["docs"][0]["title"] == "Pods" and view()["docs"]
+    assert "docs" not in lab.hint(tid)                # tier 3 doesn't repeat them
+
+    # Closing without hints shows them too.
+    other = next(x for x in tickets if x["ticket_id"] != tid and x["type"] != "investigate")
+    lab.start(other["ticket_id"])
+    lab.dep.pass_checks = True
+    r = lab.resolve(other["ticket_id"])
+    assert r["passed"] and r["docs"]
+    assert next(x for x in lab.state()["tickets"] if x["ticket_id"] == other["ticket_id"])["docs"]
+    assert lab.quit(tid)["docs"]
+
+
+def test_repo_docs_links_are_allowed_hosts():
+    import json, re
+    pat = re.compile(json.loads((REPO / "schemas/scenario.schema.json").read_text())
+                     ["properties"]["docs"]["items"]["properties"]["url"]["pattern"])
+    for s in load_all(REPO / "scenarios").values():
+        for d in s.docs:
+            assert pat.match(d["url"]), (s.id, d["url"])

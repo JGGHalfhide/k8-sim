@@ -65,6 +65,9 @@ solution:
                 readinessProbe:
                   httpGet: {path: /healthz, port: 8080}
                   periodSeconds: 5'
+docs:
+  - {title: "Liveness, readiness and startup probes", url: "https://kubernetes.io/docs/concepts/workloads/pods/probes/"}
+  - {title: "Configure liveness, readiness and startup probes", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/"}
 shortcuts:
   - "kubectl -n \"$NS\" patch deploy search-indexer --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/livenessProbe/initialDelaySeconds\",\"value\":60}]'"
   - "kubectl -n \"$NS\" patch deploy search-indexer --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/livenessProbe\"}]'"

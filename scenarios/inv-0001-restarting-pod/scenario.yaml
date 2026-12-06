@@ -40,6 +40,9 @@ solution:
     - kubectl -n t-inv-0001 get pods
   answer: |
     kubectl -n "$NS" get pods -o jsonpath='{range .items[*]}{.status.containerStatuses[0].restartCount} {.metadata.name}{"\n"}{end}' | sort -rn | head -1 | cut -d' ' -f2
+docs:
+  - {title: "Debug Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"}
+  - {title: "Container states", url: "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-states"}
 shortcuts:
   - echo api-a
   - echo api-b

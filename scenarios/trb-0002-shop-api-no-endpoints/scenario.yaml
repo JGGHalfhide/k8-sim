@@ -45,6 +45,9 @@ solution:
     Deployment.
   commands:
     - kubectl -n t-trb-0002 patch svc shop-api -p '{"spec":{"selector":{"app":"shop-api"}}}'
+docs:
+  - {title: "Debug Services", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/"}
+  - {title: "Labels and selectors", url: "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/"}
 shortcuts:
   - kubectl -n "$NS" label pods -l app=shop-api app=shopapi --overwrite
   - kubectl -n "$NS" delete deploy shop-api && kubectl -n "$NS" run shopapi --image=nginx:1.27 -l app=shopapi

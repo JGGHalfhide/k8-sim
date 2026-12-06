@@ -85,6 +85,8 @@ solution:
           namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: t-sec-0009}
       EOF
+docs:
+  - {title: "Validating Admission Policy", url: "https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/"}
 shortcuts:
   - |
     cat <<EOF | kubectl apply -f -

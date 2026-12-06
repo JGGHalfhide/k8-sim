@@ -24,6 +24,12 @@ The validator rewrites the trailing `validation:` block; never write it by hand.
   Curriculum domains and public docs are fine as *topics*.
 - Every scenario has **three hint tiers** (nudge → direction → near-answer), a solution,
   **at least one guard check** and **at least one shortcut**.
+- Every scenario has **`docs:`**: 1–4 `{title, url}` reference pages (most specific page or
+  `#anchor` first), shown with the tier-2 hint and after the ticket closes. Allowed hosts are in
+  the schema (kubernetes.io, helm.sh, kubectl.docs.kubernetes.io for Kustomize,
+  gateway-api.sigs.k8s.io, docs.k3s.io, doc.traefik.io). Don't link a page whose title gives away
+  a troubleshooting answer more than the tier-2 hint already does. Verify with
+  `.venv/bin/python tools/check_links.py '<dir glob>'` (page loads, anchor exists, no redirect).
 - **Checks verify outcomes, not the commands typed.** Prefer behaviour (a request succeeds, a pod
   is admitted, `kubectl auth can-i` says no) over spec fields where practical.
 - Manifests and scripts contain **no real secrets** and touch only the ticket namespace and the

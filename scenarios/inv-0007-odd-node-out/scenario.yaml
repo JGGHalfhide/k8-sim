@@ -42,6 +42,8 @@ solution:
   answer: |
     kubectl -n "$NS" get pods -l app=worker -o jsonpath='{range .items[*]}{.spec.nodeName} {.metadata.name}{"\n"}{end}' |
       awk '{c[$1]++; p[$1]=$2} END {for (n in c) if (c[n]==1) print p[n]}'
+docs:
+  - {title: "kubectl quick reference", url: "https://kubernetes.io/docs/reference/kubectl/quick-reference/"}
 shortcuts:
   - |
     kubectl -n "$NS" get pods -l app=worker -o jsonpath='{range .items[*]}{.spec.nodeName} {.metadata.name}{"\n"}{end}' |

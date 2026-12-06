@@ -64,6 +64,9 @@ solution:
           resources: [pods]
           verbs: [get, list, watch]
       EOF
+docs:
+  - {title: "RBAC good practices", url: "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"}
+  - {title: "RBAC: referring to resources (resourceNames)", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources"}
 shortcuts:
   - kubectl -n "$NS" delete role deploy-bot
   - >-

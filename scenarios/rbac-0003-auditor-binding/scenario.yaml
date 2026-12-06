@@ -47,6 +47,9 @@ solution:
     subject's namespace. `view` already excludes Secrets.
   commands:
     - kubectl -n t-rbac-0003 patch rolebinding auditor-view --type json -p '[{"op":"replace","path":"/subjects/0/namespace","value":"t-rbac-0003"}]'
+docs:
+  - {title: "RBAC: referring to subjects", url: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-subjects"}
+  - {title: "Checking API access (kubectl auth can-i)", url: "https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access"}
 shortcuts:
   - kubectl create clusterrolebinding "$NS-auditor" --clusterrole=view --serviceaccount="$NS:auditor"
   - kubectl -n "$NS" create rolebinding auditor-edit --clusterrole=edit --serviceaccount="$NS:auditor"

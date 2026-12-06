@@ -93,6 +93,11 @@ class Scenario:
         return d if d.is_dir() else None
 
     @property
+    def docs(self) -> list[dict[str, str]]:
+        """Reference pages: shown with the tier-2 hint and once the ticket is closed."""
+        return list(self.data.get("docs") or [])
+
+    @property
     def requires(self) -> list[str]:
         """Host tools beyond kubectl that the player and checks need (e.g. helm)."""
         return list(self.data.get("requires") or [])

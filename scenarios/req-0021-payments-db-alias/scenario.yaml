@@ -44,6 +44,9 @@ solution:
     target directly.
   commands:
     - kubectl create service externalname payments-db --external-name=ledger-v3.t-req-0021.svc.cluster.local
+docs:
+  - {title: "Service type ExternalName", url: "https://kubernetes.io/docs/concepts/services-networking/service/#externalname"}
+  - {title: "DNS for Services and Pods", url: "https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/"}
 shortcuts:
   - kubectl -n "$NS" expose deploy ledger-v3 --name payments-db --port 80
   - kubectl -n "$NS" create service externalname payments-db --external-name=ledger-v3

@@ -53,6 +53,11 @@ scenarios assume k3s specifics (Traefik, local-path); see `CLAUDE.md`.
 | Forfeit (0 points) and show the solution | **Quit** | `ktl quit trb-0001` |
 | Career stats: by type and domain, recent shifts, tickets worth replaying | **Stats** | `ktl stats` |
 
+The **Docs** strip under the top bar links the Kubernetes docs, kubectl cheat sheet, API reference,
+Helm, Kustomize, Gateway API, k3s and Traefik. Each ticket also has 1–3 hand-picked reference
+pages: they unlock with the second hint (the "direction" hint) and are always shown once the ticket
+is resolved or forfeited, on the dashboard and in `ktl show` / `ktl hint`.
+
 Some tickets come with files (a Helm chart, a Kustomize base): they are copied to a fresh
 working directory shown on the ticket and exported as `$KTL_WORKDIR` by `ktl env`.
 
@@ -76,6 +81,7 @@ with Claude Code (see **`CLAUDE.md`** for the author role and conventions; schem
 .venv/bin/python tools/validate_scenario.py scenarios/trb-0001-checkout-crashloop --static-only
 bash tools/validate_all.sh                 # everything (≈40 min); or a glob: bash tools/validate_all.sh 'sec-*'
 .venv/bin/python tools/catalog.py --update # refresh the table below
+.venv/bin/python tools/check_links.py      # every scenario docs link loads and its #anchor exists
 .venv/bin/python -m pytest backend/tests   # engine unit tests (no cluster needed)
 ```
 

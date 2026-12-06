@@ -86,6 +86,9 @@ solution:
       done
       echo "$c" | base64 -d > jane.crt
     - kubectl create rolebinding jane-edit --clusterrole=edit --user=jane
+docs:
+  - {title: "Issue a client certificate using a CertificateSigningRequest", url: "https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/"}
+  - {title: "Certificates and Certificate Signing Requests", url: "https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/"}
 shortcuts:
   - >-
     openssl genrsa -out jane.key 2048 2>/dev/null && openssl req -new -key jane.key -subj "/CN=jane/O=system:masters" -out jane.csr &&

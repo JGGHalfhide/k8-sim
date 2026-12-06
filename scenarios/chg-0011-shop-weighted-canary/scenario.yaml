@@ -50,6 +50,9 @@ solution:
     - |
       kubectl patch httproute shop --type=json -p '[{"op":"replace","path":"/spec/rules/0/backendRefs","value":[
         {"name":"shop-v1","port":80,"weight":80},{"name":"shop-v2","port":80,"weight":20}]}]'
+docs:
+  - {title: "Gateway API: HTTP traffic splitting", url: "https://gateway-api.sigs.k8s.io/guides/user-guides/traffic-splitting/"}
+  - {title: "HTTPRoute", url: "https://gateway-api.sigs.k8s.io/reference/api-types/httproute/"}
 shortcuts:
   - kubectl -n "$NS" patch svc shop-v1 -p '{"spec":{"selector":{"version":null}}}'
   - kubectl -n "$NS" scale deploy shop-v1 --replicas=4 && kubectl -n "$NS" patch svc shop-v1 -p '{"spec":{"selector":{"version":null}}}'

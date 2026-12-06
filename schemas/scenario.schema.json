@@ -5,7 +5,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "type", "severity", "difficulty", "domains", "par_seconds",
-               "description", "checks", "hints", "solution", "shortcuts"],
+               "description", "checks", "hints", "solution", "docs", "shortcuts"],
   "properties": {
     "id": {"type": "string", "pattern": "^(req|trb|sec|chg|rbac|inv)-[0-9]{4}$"},
     "title": {"type": "string", "minLength": 4, "maxLength": 80},
@@ -77,6 +77,17 @@
         "commands": {"type": "array", "items": {"type": "string"}},
         "apply": {"type": "string"},
         "answer": {"type": "string", "description": "investigate only: a shell snippet whose stdout is the correct answer, used by the validator"}
+      }
+    },
+    "docs": {
+      "type": "array", "minItems": 1, "maxItems": 4,
+      "description": "Reference pages shown with the tier-2 hint and after the ticket closes",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["title", "url"],
+        "properties": {
+          "title": {"type": "string", "minLength": 3},
+          "url": {"type": "string", "pattern": "^https://(kubernetes\\.io|helm\\.sh|kubectl\\.docs\\.kubernetes\\.io|gateway-api\\.sigs\\.k8s\\.io|docs\\.k3s\\.io|doc\\.traefik\\.io)/"}
+        }
       }
     },
     "shortcuts": {"type": "array", "minItems": 1, "items": {"type": "string"}},

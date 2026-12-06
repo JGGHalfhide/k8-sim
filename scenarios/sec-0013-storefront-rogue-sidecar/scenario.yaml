@@ -40,6 +40,9 @@ solution:
     it got there (audit logs, CI history) and add admission rules for allowed images.
   commands:
     - "kubectl patch deploy storefront --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/1\"}]'"
+docs:
+  - {title: "Deployments", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"}
+  - {title: "Debug running Pods", url: "https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/"}
 shortcuts:
   - kubectl -n "$NS" set image deploy/storefront metrics-helper=nginx:1.27
   - "kubectl -n \"$NS\" patch deploy storefront --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/1/command\",\"value\":[\"sleep\",\"86400\"]}]'"

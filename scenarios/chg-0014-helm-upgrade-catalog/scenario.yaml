@@ -59,6 +59,9 @@ solution:
   commands:
     - helm get values catalog
     - helm upgrade catalog charts/catalog-1.5.0 --reuse-values --set region=eu-lab
+docs:
+  - {title: "helm upgrade", url: "https://helm.sh/docs/helm/helm_upgrade/"}
+  - {title: "helm get values", url: "https://helm.sh/docs/helm/helm_get_values/"}
 shortcuts:
   - helm -n "$NS" upgrade catalog charts/catalog-1.5.0 --set region=eu-lab
   - kubectl -n "$NS" set env deploy/catalog REGION=eu-lab
