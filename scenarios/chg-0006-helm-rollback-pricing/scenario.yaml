@@ -58,3 +58,9 @@ shortcuts:
   - kubectl -n "$NS" rollout undo deploy/pricing
   - kubectl -n "$NS" set image deploy/pricing app=nginx:1.27
   - helm -n "$NS" uninstall pricing --wait && helm install -n "$NS" pricing charts/pricing --set replicaCount=2
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 138.1

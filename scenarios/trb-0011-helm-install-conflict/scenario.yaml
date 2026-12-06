@@ -56,3 +56,9 @@ shortcuts:
   - helm template shop charts/shop | kubectl apply -n "$NS" -f -
   - sed -i 's/-settings/-config/' charts/shop/templates/configmap.yaml charts/shop/templates/deployment.yaml && helm install -n "$NS" shop charts/shop
   - helm install -n "$NS" shop-v2 charts/shop
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 45.8

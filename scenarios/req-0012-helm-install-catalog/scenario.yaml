@@ -71,3 +71,9 @@ shortcuts:
     helm install -n "$NS" catalog charts/catalog && kubectl -n "$NS" scale deploy catalog --replicas=2 &&
     kubectl -n "$NS" patch svc catalog -p '{"spec":{"type":"NodePort","ports":[{"name":"http","port":80,"targetPort":"http","nodePort":30082}]}}' &&
     kubectl -n "$NS" patch cm catalog-settings -p '{"data":{"LOG_LEVEL":"warn"}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 62.5

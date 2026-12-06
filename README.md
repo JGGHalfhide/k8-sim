@@ -94,13 +94,13 @@ Only scenarios with `validation.validated: true` enter shifts (set
 | `chg-0003` | Right-size the search service | change | low | ● | ckad:configuration, cka:workloads-scheduling | ✓ |
 | `chg-0004` | Cut storefront over to green | change | high | ● | ckad:deployment | ✓ |
 | `chg-0005` | Pin session-cache to the cache node | change | medium | ●● | cka:workloads-scheduling, ckad:application-design | ✓ |
-| `chg-0006` | pricing upgrade is stuck; roll it back | change | high | ●● | ckad:deployment, cka:cluster-architecture | ✗ |
+| `chg-0006` | pricing upgrade is stuck; roll it back | change | high | ●● | ckad:deployment, cka:cluster-architecture | ✓ |
 | `inv-0001` | Which pod keeps restarting? | investigate | low | ● | cka:troubleshooting, ckad:observability | ✓ |
 | `inv-0002` | Which build is pricing serving? | investigate | medium | ●● | ckad:services-networking, cka:services-networking | ✓ |
 | `inv-0003` | Who is eating the memory? | investigate | high | ● | cka:troubleshooting | ✓ |
 | `inv-0004` | Find the declined transaction | investigate | high | ● | ckad:observability, cka:troubleshooting | ✓ |
 | `inv-0005` | What's the vendor API token? | investigate | low | ● | ckad:configuration, ckad:security | ✓ |
-| `inv-0006` | Which billing revision ran 4 replicas? | investigate | low | ● | ckad:deployment, cka:cluster-architecture | ✗ |
+| `inv-0006` | Which billing revision ran 4 replicas? | investigate | low | ● | ckad:deployment, cka:cluster-architecture | ✓ |
 | `rbac-0001` | ci-bot cannot list pods | rbac | medium | ●● | cka:cluster-architecture, cks:cluster-hardening | ✓ |
 | `rbac-0002` | Give release-bot just enough access | rbac | medium | ● | cka:cluster-architecture, ckad:security | ✓ |
 | `rbac-0003` | auditor gets Forbidden everywhere | rbac | low | ●● | cka:cluster-architecture, cks:cluster-hardening | ✓ |
@@ -115,7 +115,7 @@ Only scenarios with `validation.validated: true` enter shifts (set
 | `req-0009` | Lock down database access | request | high | ●● | cka:services-networking, ckad:services-networking, cks:cluster-setup | ✓ |
 | `req-0010` | Put the data team on a budget | request | low | ●● | ckad:configuration, cka:workloads-scheduling | ✓ |
 | `req-0011` | Add a production overlay with Kustomize | request | medium | ●● | ckad:deployment, cka:cluster-architecture | ✓ |
-| `req-0012` | Install the catalog chart with Helm | request | medium | ● | ckad:deployment, cka:cluster-architecture | ✗ |
+| `req-0012` | Install the catalog chart with Helm | request | medium | ● | ckad:deployment, cka:cluster-architecture | ✓ |
 | `sec-0001` | Audit finding on payments-worker | security | critical | ●● | cks:microservice-vulnerabilities, ckad:security | ✓ |
 | `sec-0002` | Enforce the restricted Pod Security Standard | security | high | ●●● | cks:microservice-vulnerabilities, ckad:security | ✓ |
 | `sec-0003` | Database password in plain sight | security | critical | ● | ckad:security, cks:microservice-vulnerabilities | ✓ |
@@ -132,7 +132,7 @@ Only scenarios with `validation.validated: true` enter shifts (set
 | `trb-0008` | indexer keeps dying on startup | troubleshoot | medium | ●● | cka:troubleshooting, ckad:configuration | ✓ |
 | `trb-0009` | orders stuck in Init | troubleshoot | high | ●● | ckad:application-design, cka:services-networking | ✓ |
 | `trb-0010` | Staging deploy fails at kustomize build | troubleshoot | medium | ●● | ckad:deployment, cka:troubleshooting | ✓ |
-| `trb-0011` | helm install shop fails on an existing ConfigMap | troubleshoot | medium | ●● | ckad:deployment, cka:troubleshooting | ✗ |
+| `trb-0011` | helm install shop fails on an existing ConfigMap | troubleshoot | medium | ●● | ckad:deployment, cka:troubleshooting | ✓ |
 
 **Coverage by curriculum domain** (a scenario can count toward several):
 
