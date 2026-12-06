@@ -76,4 +76,4 @@ validation:
   validated: true
   validated_at: '2026-12-06'
   k3s_version: v1.37.3+k3s1
-  seconds: 62.5
+  seconds: 139.7

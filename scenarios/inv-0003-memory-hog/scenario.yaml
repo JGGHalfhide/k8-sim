@@ -48,6 +48,6 @@ shortcuts:
 
 validation:
   validated: true
-  validated_at: '2026-12-05'
+  validated_at: '2026-12-06'
   k3s_version: v1.37.3+k3s1
-  seconds: 40.5
+  seconds: 40.4
