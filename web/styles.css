@@ -154,3 +154,33 @@ pre code, .desc pre code, .hint pre code, .sol pre code { background: none; bord
   border: 1px solid var(--line); border-radius: 8px; padding: 9px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.3); z-index: 9;
 }
 .toast.bad { border-color: var(--bad); color: var(--bad); }
+
+/* ---------------------------------------------------------------- stats dialog */
+.stats {
+  width: min(1080px, 94vw); max-height: 88vh; padding: 0; color: var(--text);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.45);
+}
+.stats::backdrop { background: rgba(0,0,0,.55); }
+.stats-head {
+  display: flex; align-items: center; justify-content: space-between; padding: 12px 18px;
+  border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0;
+}
+.stats-head h2 { margin: 0; font-size: 16px; }
+#stats-body { padding: 4px 18px 18px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 14px; }
+.tile b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 0 14px; }
+table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tbl th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.tbl td { white-space: nowrap; padding: 5px 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+.tbl td.num, .tbl th.num { text-align: right; }
+.tbl tr:last-child td { border-bottom: 0; }
+.bar { display: inline-block; vertical-align: middle; width: 56px; height: 6px; border-radius: 3px;
+  background: var(--panel-2); overflow: hidden; margin-right: 6px; }
+.bar i { display: block; height: 100%; background: var(--ok); }
+.bar.mid i { background: var(--warn); } .bar.low i { background: var(--bad); }
+.stats .card { overflow-x: auto; }

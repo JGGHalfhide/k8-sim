@@ -50,6 +50,7 @@ scenarios assume k3s specifics (Traefik, local-path); see `CLAUDE.md`.
 | Run checks. Failing reveals the next hint | **Resolved** / **Submit** | `ktl resolve trb-0001 [answer]` |
 | Redeploy from scratch; timer and hints carry over | **Reset** | `ktl reset trb-0001` |
 | Forfeit (0 points) and show the solution | **Quit** | `ktl quit trb-0001` |
+| Career stats: by type and domain, recent shifts, tickets worth replaying | **Stats** | `ktl stats` |
 
 At most 2 tickets are active at once. Each runs in namespace `t-<id>`. Your kubeconfig has
 `admin` in that namespace, read-only cluster info (nodes, PVs, StorageClasses, metrics…), and
@@ -57,7 +58,8 @@ whatever extra cluster access the ticket needs (e.g. creating a PV).
 
 **Scoring:** base points by difficulty (10/20/40) × severity (low 1.0 … critical 2.0),
 +20% if resolved within par time, −15% per revealed hint (max −45%), and never below 25%.
-All tunable in `config.yaml`.
+All tunable in `config.yaml`. Every shift, ticket and Resolve attempt is kept in SQLite
+(`~/.local/share/k8s-ticket-lab/lab.db`); **Stats** / `ktl stats` / `GET /api/stats` summarise it.
 
 ## Authoring scenarios
 

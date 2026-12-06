@@ -45,8 +45,7 @@ The DB still holds test shift #1. Press **New shift** to start fresh, or delete
   - CKS monitoring/runtime (1 scenario) and cluster-setup (2).
   - CKAD observability and deployment (3 each).
 - **Engine ideas:**
-  - Shift summary screen.
-  - Per-domain stats in the history.
+  - End-of-shift summary when the last ticket closes (career stats exist: **Stats** / `ktl stats`).
   - `ktl watch` that streams check results.
   - Optional time-attack mode.
 - **Cluster-lifecycle tickets** (upgrade, etcd backup) don't fit the namespace model. They would

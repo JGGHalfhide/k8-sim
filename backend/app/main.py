@@ -51,6 +51,10 @@ def create_app(lab: Lab | None = None) -> FastAPI:
     def get_history():
         return L().history()
 
+    @app.get("/api/stats")
+    def get_stats():
+        return L().stats()
+
     @app.post("/api/shifts")
     def new_shift(req: ShiftReq):
         sid = L().new_shift(req.size)

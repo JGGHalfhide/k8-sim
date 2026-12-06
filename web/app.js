@@ -339,3 +339,57 @@ setInterval(() => { if (state) tickTimer(state.tickets.find((x) => x.ticket_id =
   });
   sync();
 })();
+
+// ---------------------------------------------------------------- stats dialog
+const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
+function bar(a, b) {
+  const v = pct(a, b);  // can pass 100% with par bonuses; only the bar is capped
+  return `<span class="bar ${v < 40 ? "low" : v < 70 ? "mid" : ""}"><i style="width:${Math.min(100, v)}%"></i></span>${b ? v + "%" : "–"}`;
+}
+function statTable(title, label, rows) {
+  if (!rows.length) return "";
+  return `<div class="card"><h3>${esc(title)}</h3><table class="tbl">
+    <tr><th>${esc(label)}</th><th class="num">Played</th><th class="num">Resolved</th><th>Points earned</th><th class="num">Hints</th></tr>
+    ${rows.map((r) => `<tr><td>${esc(r.key)}</td><td class="num">${r.played}</td><td class="num">${r.resolved}</td>
+      <td>${bar(r.points, r.possible)} <span class="muted">${r.points}/${r.possible}</span></td><td class="num">${r.hints}</td></tr>`).join("")}
+  </table></div>`;
+}
+function renderStats(s) {
+  const t = s.total;
+  if (!t.played) {
+    return `<div class="empty"><p>No finished tickets yet.</p><p class="muted">Resolve or quit a ticket and it shows up here.</p></div>`;
+  }
+  const tiles = [
+    [s.shift_count, "Shifts"], [t.points, "Points"], [`${t.resolved}/${t.played}`, "Resolved"],
+    [`${pct(t.points, t.possible)}%`, "Of possible points"], [`${pct(t.under_par, t.resolved)}%`, "Under par"],
+    [(t.hints / t.played).toFixed(1), "Hints per ticket"],
+  ];
+  const date = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  return `
+    <div class="tiles">${tiles.map(([v, l]) => `<div class="tile"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>
+    <div class="stats-grid">
+      ${statTable("By type", "Type", s.by_type)}
+      ${statTable("By curriculum domain", "Domain", s.by_domain)}
+    </div>
+    <div class="stats-grid">
+      <div class="card"><h3>Recent shifts</h3><table class="tbl">
+        <tr><th>#</th><th>Started</th><th class="num">Tickets</th><th class="num">Resolved</th><th class="num">Quit</th><th class="num">Score</th></tr>
+        ${s.shifts.map((h) => `<tr><td>${h.id}</td><td>${esc(date(h.created_at))}</td><td class="num">${h.total}</td>
+          <td class="num">${h.resolved || 0}</td><td class="num">${h.forfeited || 0}</td><td class="num"><b>${h.score}</b></td></tr>`).join("")}
+      </table></div>
+      ${s.struggled.length ? `<div class="card"><h3>Worth replaying</h3><table class="tbl">
+        <tr><th>Scenario</th><th class="num">Played</th><th class="num">Quit</th><th class="num">Hints</th></tr>
+        ${s.struggled.map((r) => `<tr><td><span class="mono">${esc(r.key)}</span> ${esc(r.title)}</td><td class="num">${r.played}</td>
+          <td class="num">${r.forfeited}</td><td class="num">${r.hints}</td></tr>`).join("")}
+      </table></div>` : ""}
+    </div>`;
+}
+$("#stats-open").addEventListener("click", async () => {
+  const dlg = $("#stats");
+  $("#stats-body").innerHTML = `<p class="muted">Loading…</p>`;
+  dlg.showModal();
+  try { $("#stats-body").innerHTML = renderStats(await api("/api/stats")); }
+  catch (e) { $("#stats-body").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+});
+$("#stats-close").addEventListener("click", () => $("#stats").close());
+$("#stats").addEventListener("click", (e) => { if (e.target.id === "stats") e.target.close(); });

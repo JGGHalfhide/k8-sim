@@ -404,6 +404,52 @@ class Lab:
         )
         return [dict(r) for r in rows]
 
+    def stats(self, shifts: int = 20) -> dict[str, Any]:
+        """Career stats over finished tickets (resolved or forfeited), plus recent shifts.
+
+        "Possible" is the ticket's value without par bonus, so a perfect run can exceed 100%.
+        """
+        rows = self._q(
+            "SELECT * FROM tickets WHERE state IN (?, ?) ORDER BY id", RESOLVED, FORFEITED)
+
+        def bucket() -> dict[str, Any]:
+            return {"played": 0, "resolved": 0, "forfeited": 0, "points": 0, "possible": 0,
+                    "under_par": 0, "hints": 0}
+
+        total, by_type, by_domain, by_scenario = bucket(), {}, {}, {}
+        for r in rows:
+            s = self.scenarios.get(r["scenario_id"])
+            worth = round(scoring.ticket_points(s.difficulty, s.severity, self.cfg.scoring)) if s else 0
+            sc = json.loads(r["score_json"]) if r["score_json"] else {}
+            buckets = [total]
+            if s:
+                buckets.append(by_type.setdefault(s.type, bucket()))
+                buckets += [by_domain.setdefault(d, bucket()) for d in s.domains]
+                buckets.append(by_scenario.setdefault(s.id, {**bucket(), "title": s.title}))
+            for b in buckets:
+                b["played"] += 1
+                b["possible"] += worth
+                b["hints"] += r["hints_revealed"]
+                if r["state"] == RESOLVED:
+                    b["resolved"] += 1
+                    b["points"] += r["points"] or 0
+                    b["under_par"] += 1 if sc.get("under_par") else 0
+                else:
+                    b["forfeited"] += 1
+
+        def order(d: dict[str, dict]) -> list[dict[str, Any]]:
+            return [{"key": k, **v} for k, v in sorted(d.items(), key=lambda kv: (-kv[1]["played"], kv[0]))]
+
+        return {
+            "total": total,
+            "by_type": order(by_type),
+            "by_domain": order(by_domain),
+            # Scenarios you forfeited or needed hints on: the ones worth replaying.
+            "struggled": [x for x in order(by_scenario) if x["forfeited"] or x["hints"]][:10],
+            "shifts": self.history(shifts),
+            "shift_count": self._q("SELECT COUNT(*) n FROM shifts")[0]["n"],
+        }
+
 
 def open_lab(cfg: Config) -> Lab:
     lab = Lab(cfg)

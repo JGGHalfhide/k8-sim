@@ -264,3 +264,21 @@ def test_api_roundtrip(lab):
         assert q["explanation"] == "explained"
         assert c.post(f"/api/tickets/{t['ticket_id']}/quit").status_code == 409
         assert c.get("/").status_code == 200  # dashboard is served
+
+
+def test_stats_aggregate(lab):
+    lab.new_shift(6, random.Random(0))
+    ts = [t for t in lab.state()["tickets"] if t["type"] != "investigate"]
+    a, b = ts[0]["ticket_id"], ts[1]["ticket_id"]
+    lab.start(a)
+    lab.hint(a)
+    lab.dep.pass_checks = True
+    lab.resolve(a)
+    lab.quit(b)
+    st = lab.stats()
+    tot = st["total"]
+    assert tot["played"] == 2 and tot["resolved"] == 1 and tot["forfeited"] == 1 and tot["hints"] == 1
+    assert tot["points"] > 0 and tot["possible"] >= tot["points"] * 0.5
+    assert sum(x["played"] for x in st["by_type"]) == 2
+    assert {x["key"] for x in st["struggled"]} == {ts[0]["scenario_id"], ts[1]["scenario_id"]}
+    assert st["shifts"][0]["resolved"] == 1 and st["shift_count"] == 1
