@@ -282,3 +282,11 @@ def test_stats_aggregate(lab):
     assert sum(x["played"] for x in st["by_type"]) == 2
     assert {x["key"] for x in st["struggled"]} == {ts[0]["scenario_id"], ts[1]["scenario_id"]}
     assert st["shifts"][0]["resolved"] == 1 and st["shift_count"] == 1
+
+
+def test_pool_skips_scenarios_missing_tools(lab, tmp_path):
+    s = next(iter(lab.scenarios.values()))
+    s.data["requires"] = ["definitely-not-installed-tool"]
+    assert s.id not in {x.id for x in lab.pool()}
+    s.data["requires"] = ["python3"]
+    assert s.id in {x.id for x in lab.pool()}

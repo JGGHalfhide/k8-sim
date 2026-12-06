@@ -1,0 +1,58 @@
+id: trb-0011
+title: helm install shop fails on an existing ConfigMap
+type: troubleshoot
+severity: medium
+difficulty: 2
+domains: [ckad:deployment, cka:troubleshooting]
+par_seconds: 420
+requires: [helm]
+images: [nginx:1.27]
+description: |
+  The shop team moved to a Helm chart (`charts/shop` in your ticket working directory). Running
+
+  ```
+  helm install shop charts/shop
+  ```
+
+  in your namespace fails. Find out why and get release **`shop`** installed from that chart with
+  its default values, with the `shop` Deployment ready. Don't change the chart.
+setup:
+  steps:
+    - apply: setup/hand-made.yaml
+checks:
+  - name: Release shop is deployed from the shop chart
+    run: |
+      helm -n "$NS" list -o json | python3 -Ic '
+      import json, sys
+      r = [x for x in json.load(sys.stdin) if x["name"] == "shop"]
+      sys.exit(0 if r and r[0]["status"] == "deployed" and r[0]["chart"].startswith("shop-") else 1)'
+  - name: The shop Deployment is ready and shop-settings belongs to the release
+    run: |
+      kubectl -n "$NS" rollout status deploy/shop --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get cm shop-settings -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')" = shop ] &&
+      helm -n "$NS" get manifest shop | grep -q 'kind: Deployment'
+  - name: The chart in charts/shop is unchanged
+    kind: guard
+    run: diff -r "$SCENARIO_DIR/files/charts/shop" "$WORKDIR/charts/shop"
+hints:
+  - tier: 1
+    text: Run the install and read the whole error. Which object does Helm complain about, and why won't it touch it?
+  - tier: 2
+    text: Helm only manages objects that carry its ownership metadata (a `managed-by` label and release annotations). An object created by hand has none, so Helm refuses to take it over.
+  - tier: 3
+    text: "Either delete the hand-made `shop-settings` ConfigMap (the chart recreates it), or adopt it: label `app.kubernetes.io/managed-by=Helm` and annotate `meta.helm.sh/release-name=shop` and `meta.helm.sh/release-namespace=<your namespace>`. Then install again."
+solution:
+  explanation: |
+    The chart renders a ConfigMap named `shop-settings`, and one already existed without Helm's
+    ownership metadata, so the install stopped with "invalid ownership metadata". Helm never
+    overwrites objects it doesn't own. Adopting the object (the label plus the two
+    `meta.helm.sh/*` annotations) lets the release take it over in place. Deleting it works too,
+    since the chart carries the same settings.
+  commands:
+    - kubectl label cm shop-settings app.kubernetes.io/managed-by=Helm
+    - kubectl annotate cm shop-settings meta.helm.sh/release-name=shop meta.helm.sh/release-namespace=t-trb-0011
+    - helm install shop charts/shop
+shortcuts:
+  - helm template shop charts/shop | kubectl apply -n "$NS" -f -
+  - sed -i 's/-settings/-config/' charts/shop/templates/configmap.yaml charts/shop/templates/deployment.yaml && helm install -n "$NS" shop charts/shop
+  - helm install -n "$NS" shop-v2 charts/shop

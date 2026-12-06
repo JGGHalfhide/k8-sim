@@ -1,0 +1,7 @@
+# Someone created this by hand before the chart existed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-settings
+data:
+  LOG_LEVEL: info

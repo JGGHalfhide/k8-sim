@@ -38,6 +38,7 @@ scenarios/trb-0042-short-slug/
   checks/*.sh          # optional: long check logic (run: bash checks/foo.sh)
   solution/*.yaml      # optional: solution.apply
   teardown/*.sh        # optional: teardown.steps, run after the namespace is deleted
+  files/               # optional: copied to the player's working directory (charts, kustomizations)
 ```
 
 IDs are `<prefix>-NNNN` with prefix `req|trb|sec|chg|rbac|inv` matching `type`; the
@@ -62,6 +63,17 @@ directory name starts with the id. Take the next free number for the type.
   `player_access.cluster` as ClusterRole rules, scoped with `resourceNames` where possible.
 - The validator applies the **solution with the player's kubeconfig**, which proves the ticket is
   solvable with the player's permissions. Solution `commands` may hardcode `t-<id>`; checks must use `$NS`.
+- **Working directory:** if the scenario has `files/`, a fresh copy goes to
+  `<data_dir>/work/<id>/` on Start and on Reset (`${NS}`/`${TICKET_ID}` substituted). The player
+  sees the path in the dashboard and as `$KTL_WORKDIR` (from `ktl env`). Checks get it as
+  `$WORKDIR`, which is how a guard proves a chart or base was left alone:
+  `diff -r "$SCENARIO_DIR/files/base" "$WORKDIR/base"`. Solution commands and shortcuts run with
+  cwd = the working directory.
+- **Host tools:** a scenario using `helm` must declare `requires: [helm]`. Scenarios whose tools
+  are missing stay out of the pool, and the validator refuses them.
+- Shortcuts run with the admin kubeconfig, whose current namespace is `default`: always pass
+  `-n "$NS"` (also to `helm` and `kubectl apply -k`). Solution commands run as the player, whose
+  kubeconfig already points at the ticket namespace.
 - Teardown order: delete namespace (pods force-deleted) → `teardown.steps` → `cleanup` objects →
   player RBAC.
 
@@ -100,4 +112,5 @@ Hostnames and NodePorts must be unique per scenario (use `$NS` in hostnames).
 `ktl-agent2`. Bundled: Traefik (IngressClass `traefik`, GatewayClass `traefik`; Gateway listeners
 must use **port 8000**; in-cluster entry `http://traefik.kube-system`), CoreDNS (`10.43.0.10`),
 metrics-server, local-path StorageClass (default, WaitForFirstConsumer), kube-router
-NetworkPolicy enforcement, Pod Security Admission. No Helm on the host.
+NetworkPolicy enforcement, Pod Security Admission. Host tools: kubectl (with Kustomize),
+`helm` 4 (Arch package), python3 with PyYAML.

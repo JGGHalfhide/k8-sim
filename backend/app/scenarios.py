@@ -87,6 +87,21 @@ class Scenario:
         return self.data.get("answer")
 
     @property
+    def files_dir(self) -> Path | None:
+        """`files/`: copied to the ticket's working directory (charts, kustomizations, …)."""
+        d = self.dir / "files"
+        return d if d.is_dir() else None
+
+    @property
+    def requires(self) -> list[str]:
+        """Host tools beyond kubectl that the player and checks need (e.g. helm)."""
+        return list(self.data.get("requires") or [])
+
+    def missing_tools(self) -> list[str]:
+        import shutil
+        return [t for t in self.requires if not shutil.which(t)]
+
+    @property
     def player_access(self) -> dict[str, Any]:
         return self.data.get("player_access") or {}
 
@@ -107,6 +122,8 @@ class Scenario:
             "description": self.description,
             "hint_count": len(self.hints),
             "answer_prompt": (self.answer or {}).get("prompt"),
+            "requires": self.requires,
+            "has_files": self.files_dir is not None,
         }
 
 

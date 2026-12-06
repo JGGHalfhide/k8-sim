@@ -209,6 +209,10 @@ function renderDetail(force) {
           <button class="btn small" data-copy="${esc(kcCmd)}">Copy</button>
           <a class="btn small" href="/api/tickets/${t.ticket_id}/kubeconfig" download="${esc(t.scenario_id)}.kubeconfig">Download</a>
         </div>
+        ${t.workdir ? `<p class="muted">Ticket files (charts, manifests) are in your working directory:</p>
+        <div class="kc-row"><pre><code>cd ${esc(t.workdir)}</code></pre>
+          <button class="btn small" data-copy="cd ${esc(t.workdir)}">Copy</button></div>` : ""}
+        ${(t.requires || []).length ? `<p class="muted">Tools: kubectl, ${t.requires.map((r) => `<code>${esc(r)}</code>`).join(", ")}</p>` : ""}
       </div>`;
   }
 

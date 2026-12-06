@@ -88,7 +88,7 @@ class Lab:
 
     def pool(self) -> list[Scenario]:
         allow = bool(self.cfg.queue.get("include_unvalidated"))
-        return [s for s in self.scenarios.values() if s.validated or allow]
+        return [s for s in self.scenarios.values() if (s.validated or allow) and not s.missing_tools()]
 
     # ------------------------------------------------------------------ helpers
     def _q(self, sql: str, *args: Any) -> list[sqlite3.Row]:
@@ -364,6 +364,8 @@ class Lab:
             v.update({"title": f"(missing scenario {row['scenario_id']})", "missing": True})
             return v
         v.update(s.public())
+        if s.files_dir and row["state"] == IN_PROGRESS:
+            v["workdir"] = str(self.cfg.data_dir / "work" / s.id)
         v["worth"] = round(scoring.ticket_points(s.difficulty, s.severity, self.cfg.scoring))
         v["hints"] = [h["text"] for h in s.hints[: row["hints_revealed"]]]
         if row["state"] == FORFEITED:

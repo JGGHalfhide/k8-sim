@@ -1,0 +1,14 @@
+# Staging runs 2 replicas with a tighter memory budget.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: staging-web
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: web
+          resources:
+            requests: {memory: 64Mi}
+            limits: {memory: 128Mi}

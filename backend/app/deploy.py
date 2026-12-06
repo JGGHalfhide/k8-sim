@@ -6,6 +6,7 @@ import json
 import logging
 import shlex
 import subprocess
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -111,8 +112,12 @@ class Deployer:
     def kubeconfig_path(self, s: Scenario) -> Path:
         return self.cfg.kubeconfig_dir / f"{s.id}.kubeconfig"
 
+    def workdir(self, s: Scenario) -> Path:
+        return self.cfg.data_dir / "work" / s.id
+
     def script_env(self, s: Scenario, extra: dict[str, str] | None = None) -> dict[str, str]:
-        env = {"NS": self.ns(s), "TICKET_ID": s.id, "SCENARIO_DIR": str(s.dir), "ANSWER": ""}
+        env = {"NS": self.ns(s), "TICKET_ID": s.id, "SCENARIO_DIR": str(s.dir), "WORKDIR": str(self.workdir(s)),
+               "ANSWER": ""}
         if extra:
             env.update(extra)
         return env
@@ -156,6 +161,7 @@ class Deployer:
                 if remaining <= 0:
                     raise DeployError(f"setup exceeded {self.setup_timeout:.0f}s")
                 self.run_step(s, step, logf, timeout=min(self.step_timeout, remaining), label=f"setup step {i + 1}")
+            self.write_workdir(s, logf)
             self.grant_player(s, logf)
             path = self.write_kubeconfig(s, logf)
             logf(f"ready in {time.monotonic() - t0:.1f}s")
@@ -285,6 +291,23 @@ class Deployer:
         return path
 
     # ------------------------------------------------------------------ teardown
+    def write_workdir(self, s: Scenario, logf: Logger) -> None:
+        """Fresh copy of the scenario's files/ (on Start and on Reset), ${NS}/${TICKET_ID} substituted."""
+        wd = self.workdir(s)
+        shutil.rmtree(wd, ignore_errors=True)
+        if not s.files_dir:
+            return
+        shutil.copytree(s.files_dir, wd)
+        for f in wd.rglob("*"):
+            if f.is_file():
+                try:
+                    text = f.read_text()
+                except UnicodeDecodeError:
+                    continue
+                if "${" in text:
+                    f.write_text(substitute(text, self.ns(s), s.id))
+        logf(f"wrote working directory {wd}")
+
     def teardown(self, s: Scenario, logf: Logger = log.info, *, keep_player: bool = False) -> None:
         ns = self.ns(s)
         # Namespace first: PVs, for example, can't go while a PVC in the namespace still holds them.
@@ -314,6 +337,7 @@ class Deployer:
                 ["delete", "serviceaccount", self.sa_name(s), "-n", self.sys_ns, "--ignore-not-found"], check=False
             )
             self.kubeconfig_path(s).unlink(missing_ok=True)
+            shutil.rmtree(self.workdir(s), ignore_errors=True)
 
     def namespace_gone(self, s: Scenario) -> bool:
         return not self.kube.exists("namespace", self.ns(s))

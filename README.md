@@ -18,7 +18,8 @@ Terminal ── kubectl with a per-ticket, namespace-scoped kubeconfig ───
 ## Quick start
 
 Requirements: Linux host with libvirt (you in the `libvirt` group), `kubectl`, Python ≥ 3.11,
-`genisoimage`, ~10 GB RAM free for the VMs.
+`genisoimage`, ~10 GB RAM free for the VMs. Optional: `helm` for the Helm tickets (they stay out
+of the pool without it).
 
 ```bash
 # 1. Cluster: three Ubuntu VMs with k3s + add-ons (≈3 min). Writes ~/.local/share/k8s-ticket-lab/admin.kubeconfig
@@ -52,6 +53,9 @@ scenarios assume k3s specifics (Traefik, local-path); see `CLAUDE.md`.
 | Forfeit (0 points) and show the solution | **Quit** | `ktl quit trb-0001` |
 | Career stats: by type and domain, recent shifts, tickets worth replaying | **Stats** | `ktl stats` |
 
+Some tickets come with files (a Helm chart, a Kustomize base): they are copied to a fresh
+working directory shown on the ticket and exported as `$KTL_WORKDIR` by `ktl env`.
+
 At most 2 tickets are active at once. Each runs in namespace `t-<id>`. Your kubeconfig has
 `admin` in that namespace, read-only cluster info (nodes, PVs, StorageClasses, metrics…), and
 whatever extra cluster access the ticket needs (e.g. creating a PV).
@@ -81,7 +85,7 @@ Only scenarios with `validation.validated: true` enter shifts (set
 ## Scenario catalog
 
 <!-- catalog:begin -->
-38 scenarios: 5 change, 5 investigate, 3 rbac, 10 request, 6 security, 9 troubleshoot.
+44 scenarios: 6 change, 6 investigate, 3 rbac, 12 request, 6 security, 11 troubleshoot.
 
 | ID | Title | Type | Sev | Diff | Domains | Validated |
 |---|---|---|---|---|---|---|
@@ -90,11 +94,13 @@ Only scenarios with `validation.validated: true` enter shifts (set
 | `chg-0003` | Right-size the search service | change | low | ● | ckad:configuration, cka:workloads-scheduling | ✓ |
 | `chg-0004` | Cut storefront over to green | change | high | ● | ckad:deployment | ✓ |
 | `chg-0005` | Pin session-cache to the cache node | change | medium | ●● | cka:workloads-scheduling, ckad:application-design | ✓ |
+| `chg-0006` | pricing upgrade is stuck; roll it back | change | high | ●● | ckad:deployment, cka:cluster-architecture | ✗ |
 | `inv-0001` | Which pod keeps restarting? | investigate | low | ● | cka:troubleshooting, ckad:observability | ✓ |
 | `inv-0002` | Which build is pricing serving? | investigate | medium | ●● | ckad:services-networking, cka:services-networking | ✓ |
 | `inv-0003` | Who is eating the memory? | investigate | high | ● | cka:troubleshooting | ✓ |
 | `inv-0004` | Find the declined transaction | investigate | high | ● | ckad:observability, cka:troubleshooting | ✓ |
 | `inv-0005` | What's the vendor API token? | investigate | low | ● | ckad:configuration, ckad:security | ✓ |
+| `inv-0006` | Which billing revision ran 4 replicas? | investigate | low | ● | ckad:deployment, cka:cluster-architecture | ✗ |
 | `rbac-0001` | ci-bot cannot list pods | rbac | medium | ●● | cka:cluster-architecture, cks:cluster-hardening | ✓ |
 | `rbac-0002` | Give release-bot just enough access | rbac | medium | ● | cka:cluster-architecture, ckad:security | ✓ |
 | `rbac-0003` | auditor gets Forbidden everywhere | rbac | low | ●● | cka:cluster-architecture, cks:cluster-hardening | ✓ |
@@ -108,6 +114,8 @@ Only scenarios with `validation.validated: true` enter shifts (set
 | `req-0008` | Retained storage for the archive | request | medium | ●● | cka:storage | ✓ |
 | `req-0009` | Lock down database access | request | high | ●● | cka:services-networking, ckad:services-networking, cks:cluster-setup | ✓ |
 | `req-0010` | Put the data team on a budget | request | low | ●● | ckad:configuration, cka:workloads-scheduling | ✓ |
+| `req-0011` | Add a production overlay with Kustomize | request | medium | ●● | ckad:deployment, cka:cluster-architecture | ✓ |
+| `req-0012` | Install the catalog chart with Helm | request | medium | ● | ckad:deployment, cka:cluster-architecture | ✗ |
 | `sec-0001` | Audit finding on payments-worker | security | critical | ●● | cks:microservice-vulnerabilities, ckad:security | ✓ |
 | `sec-0002` | Enforce the restricted Pod Security Standard | security | high | ●●● | cks:microservice-vulnerabilities, ckad:security | ✓ |
 | `sec-0003` | Database password in plain sight | security | critical | ● | ckad:security, cks:microservice-vulnerabilities | ✓ |
@@ -123,11 +131,13 @@ Only scenarios with `validation.validated: true` enter shifts (set
 | `trb-0007` | frontend can't reach api after policy rollout | troubleshoot | critical | ●● | cka:services-networking, ckad:services-networking, cks:cluster-setup | ✓ |
 | `trb-0008` | indexer keeps dying on startup | troubleshoot | medium | ●● | cka:troubleshooting, ckad:configuration | ✓ |
 | `trb-0009` | orders stuck in Init | troubleshoot | high | ●● | ckad:application-design, cka:services-networking | ✓ |
+| `trb-0010` | Staging deploy fails at kustomize build | troubleshoot | medium | ●● | ckad:deployment, cka:troubleshooting | ✓ |
+| `trb-0011` | helm install shop fails on an existing ConfigMap | troubleshoot | medium | ●● | ckad:deployment, cka:troubleshooting | ✗ |
 
 **Coverage by curriculum domain** (a scenario can count toward several):
 
-- **CKA**: cluster-architecture 4, services-networking 9, storage 3, troubleshooting 9, workloads-scheduling 8
-- **CKAD**: application-design 4, configuration 7, deployment 3, observability 3, security 7, services-networking 6
+- **CKA**: cluster-architecture 8, services-networking 9, storage 3, troubleshooting 11, workloads-scheduling 8
+- **CKAD**: application-design 4, configuration 7, deployment 9, observability 3, security 7, services-networking 6
 - **CKS**: cluster-hardening 4, cluster-setup 2, microservice-vulnerabilities 3, monitoring-logging-runtime-security 1
 <!-- catalog:end -->
 
@@ -145,6 +155,8 @@ The game follows `K8s Ticket Lab - Design Spec`, with these deliberate differenc
 - New schema fields: `broken_images` (intentionally unpullable tags), `teardown.steps`
   (undo node labels, remove Retained PVs), `solution.answer` (investigate: prints the
   right answer). For investigate tickets a shortcut's stdout is a wrong guess to submit.
+- **Ticket working directory** (`files/` → `$WORKDIR`) and `requires: [helm]`, for Helm and
+  Kustomize tickets.
 - Checks run with plain `bash -c` (no `pipefail`), matching the spec's `… | grep -qx no` idioms.
 
 ## Repo layout

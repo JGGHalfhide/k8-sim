@@ -1,0 +1,90 @@
+id: req-0011
+title: Add a production overlay with Kustomize
+type: request
+severity: medium
+difficulty: 2
+domains: [ckad:deployment, cka:cluster-architecture]
+par_seconds: 480
+images: [nginx:1.27, nginx:1.27-alpine]
+description: |
+  `web` runs from a Kustomize base in your ticket working directory (`base/`). Other
+  environments share that base, so **don't change `base/`**.
+
+  Create an overlay at **`overlays/prod`** that builds on the base and changes:
+
+  - **3 replicas**
+  - image **`nginx:1.27-alpine`**
+  - `LOG_LEVEL=warn` in the generated `web-config` ConfigMap (keep `FEATURE_BANNER=off`)
+  - label **`env: prod`** on every resource and on the pods
+
+  Apply the overlay to your namespace with `kubectl apply -k`.
+setup:
+  steps:
+    - run: setup/apply-base.sh
+    - wait: deployment/web --for=condition=Available
+checks:
+  - name: overlays/prod builds the production spec
+    run: python3 -I checks/prod.py overlay
+  - name: The live web app matches the overlay (3 ready replicas, alpine image, env=prod, LOG_LEVEL=warn)
+    run: |
+      python3 -I checks/prod.py live &&
+      kubectl -n "$NS" rollout status deploy/web --timeout=45s &&
+      [ "$(kubectl -n "$NS" get deploy web -o jsonpath='{.status.readyReplicas}')" = 3 ] &&
+      [ "$(kubectl -n "$NS" exec deploy/web -- printenv LOG_LEVEL)" = warn ]
+  - name: base/ is unchanged
+    kind: guard
+    run: diff -r "$SCENARIO_DIR/files/base" "$WORKDIR/base"
+hints:
+  - tier: 1
+    text: An overlay is just another `kustomization.yaml` whose `resources` point at `../../base`. Check your work with `kubectl kustomize overlays/prod`.
+  - tier: 2
+    text: "Kustomize has fields for each change: `replicas`, `images`, `labels` and `configMapGenerator` with `behavior: merge`. Avoid `commonLabels`: it also rewrites the Deployment selector, which is immutable."
+  - tier: 3
+    text: "Use `labels: [{pairs: {env: prod}, includeTemplates: true}]`, `images: [{name: nginx, newTag: 1.27-alpine}]`, `replicas: [{name: web, count: 3}]` and a `web-config` generator with `behavior: merge` and `LOG_LEVEL=warn`."
+solution:
+  explanation: |
+    An overlay references the base and layers changes on top, so `base/` stays untouched.
+    `configMapGenerator` with `behavior: merge` overrides one key and keeps the rest; the new
+    content gets a new hash suffix and Kustomize rewrites the Deployment's reference, which
+    rolls the pods. `labels` with `includeTemplates: true` labels the pods without touching
+    the selector. `commonLabels` would change `spec.selector`, and the apply would fail because
+    a Deployment's selector is immutable.
+  commands:
+    - |
+      mkdir -p overlays/prod && cat > overlays/prod/kustomization.yaml <<'EOF'
+      resources:
+        - ../../base
+      replicas:
+        - name: web
+          count: 3
+      images:
+        - name: nginx
+          newTag: 1.27-alpine
+      labels:
+        - pairs: {env: prod}
+          includeTemplates: true
+      configMapGenerator:
+        - name: web-config
+          behavior: merge
+          literals:
+            - LOG_LEVEL=warn
+      EOF
+    - kubectl apply -k overlays/prod
+shortcuts:
+  - >-
+    kubectl -n "$NS" scale deploy web --replicas=3 && kubectl -n "$NS" set image deploy/web web=nginx:1.27-alpine &&
+    kubectl -n "$NS" label deploy,svc web env=prod &&
+    kubectl -n "$NS" patch deploy web -p '{"spec":{"template":{"metadata":{"labels":{"env":"prod"}}}}}' &&
+    kubectl -n "$NS" set env deploy/web LOG_LEVEL=warn
+  - >-
+    sed -i 's/replicas: 1/replicas: 3/; s#image: nginx:1.27$#image: nginx:1.27-alpine#' base/deployment.yaml &&
+    sed -i 's/LOG_LEVEL=debug/LOG_LEVEL=warn/' base/kustomization.yaml &&
+    printf 'labels:\n  - pairs: {env: prod}\n    includeTemplates: true\n' >> base/kustomization.yaml &&
+    mkdir -p overlays/prod && printf 'resources: [../../base]\n' > overlays/prod/kustomization.yaml &&
+    kubectl apply -n "$NS" -k overlays/prod
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 37.0

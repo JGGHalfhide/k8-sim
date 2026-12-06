@@ -1,0 +1,15 @@
+replicaCount: 1
+
+image:
+  repository: nginx
+  tag: "1.27"
+
+service:
+  type: ClusterIP
+  port: 80
+  # Only used when type is NodePort; empty lets Kubernetes pick one.
+  nodePort: null
+
+# Rendered into the <release>-settings ConfigMap and loaded as environment variables.
+config:
+  LOG_LEVEL: info

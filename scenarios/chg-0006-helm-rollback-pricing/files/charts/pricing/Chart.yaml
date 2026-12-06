@@ -1,0 +1,6 @@
+apiVersion: v2
+name: pricing
+description: Small web service (nginx) used by K8s Ticket Lab tickets.
+type: application
+version: 1.4.0
+appVersion: "1.27"

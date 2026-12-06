@@ -5,7 +5,7 @@
   ktl show <ticket>             description, revealed hints, last check run
   ktl shift [size]              generate a new shift
   ktl start <ticket>            deploy a ticket (waits until it is ready)
-  eval "$(ktl env <ticket>)"    point kubectl at the ticket's kubeconfig
+  eval "$(ktl env <ticket>)"    point kubectl at the ticket's kubeconfig (+ $KTL_WORKDIR)
   ktl kubeconfig <ticket>       write the kubeconfig and print its path
   ktl hint <ticket>             reveal the next hint (costs points)
   ktl resolve <ticket> [answer] run the checks
@@ -89,6 +89,8 @@ def show(args) -> None:
     print(f"{C['d']}{t['severity']} · {t['type']} · difficulty {t['difficulty']} · par {fmt(t['par_seconds'])} · "
           f"{t['worth']} pts · {t['state']}{C['x']}\n")
     print(t["description"].rstrip())
+    if t.get("workdir"):
+        print(f"\n{C['c']}Files: {t['workdir']}{C['x']}  (also $KTL_WORKDIR after ktl env)")
     if t.get("answer_prompt"):
         print(f"\n{C['c']}Answer: {t['answer_prompt']} → ktl resolve {t['scenario_id']} <answer>{C['x']}")
     for i, h in enumerate(t.get("hints") or [], 1):
@@ -144,6 +146,10 @@ def write_kubeconfig(ref: str) -> Path:
 def env(args) -> None:
     path = write_kubeconfig(args[0])
     print(f"export KUBECONFIG={path}")
+    wd = find(args[0]).get("workdir")
+    if wd:
+        print(f"export KTL_WORKDIR={wd}")
+        print(f'echo "ticket files are in \\$KTL_WORKDIR ({wd})" >&2')
 
 
 def kubeconfig(args) -> None:

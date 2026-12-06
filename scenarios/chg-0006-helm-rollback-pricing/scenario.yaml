@@ -1,0 +1,60 @@
+id: chg-0006
+title: pricing upgrade is stuck; roll it back
+type: change
+severity: high
+difficulty: 2
+domains: [ckad:deployment, cka:cluster-architecture]
+par_seconds: 360
+requires: [helm]
+images: [nginx:1.27]
+broken_images: [nginx:1.27-hotfix]
+description: |
+  Release **`pricing`** (Helm) was just upgraded and the new pods never become ready. The old
+  ones are still serving, but the rollout is stuck.
+
+  Roll the release back to the **last working revision with Helm**, so the release history and
+  stored values show the rollback, not only the cluster. All pricing pods must be ready and
+  up to date afterwards.
+setup:
+  steps:
+    - run: setup/releases.sh
+checks:
+  - name: The release's current revision runs nginx 1.27 with LOG_LEVEL=info
+    run: |
+      helm -n "$NS" get values pricing -a -o json | python3 -Ic '
+      import json, sys
+      v = json.load(sys.stdin)
+      sys.exit(0 if v["image"]["tag"] == "1.27" and v["config"]["LOG_LEVEL"] == "info" else 1)'
+  - name: Release pricing is deployed at a revision newer than the broken upgrade
+    run: |
+      helm -n "$NS" history pricing -o json | python3 -Ic '
+      import json, sys
+      h = json.load(sys.stdin)
+      sys.exit(0 if h[-1]["status"] == "deployed" and h[-1]["revision"] >= 3 else 1)'
+  - name: pricing has 2 ready, up-to-date pods on nginx:1.27
+    run: |
+      kubectl -n "$NS" rollout status deploy/pricing --timeout=60s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy pricing -o jsonpath='{.status.readyReplicas} {.status.updatedReplicas} {.spec.template.spec.containers[0].image}')" = "2 2 nginx:1.27" ]
+  - name: The release keeps its history (not reinstalled)
+    kind: guard
+    run: helm -n "$NS" history pricing -o json | python3 -Ic 'import json,sys; sys.exit(0 if json.load(sys.stdin)[0]["revision"] == 1 else 1)'
+hints:
+  - tier: 1
+    text: "`helm history pricing` lists the revisions and what happened in each."
+  - tier: 2
+    text: "`helm get values pricing --revision N` shows what a revision was installed with. Helm can return to any earlier revision."
+  - tier: 3
+    text: "`helm rollback pricing 1` creates a new revision with revision 1's chart and values."
+solution:
+  explanation: |
+    `helm history` shows revision 2 introduced the broken image tag. `helm rollback pricing 1`
+    re-applies revision 1's manifest and values as a new revision (3), so Helm's record matches
+    the cluster. `kubectl rollout undo` would fix the pods but leave the release claiming the
+    broken values, and the next `helm upgrade --reuse-values` would bring the bad tag back.
+  commands:
+    - helm history pricing
+    - helm rollback pricing 1
+shortcuts:
+  - kubectl -n "$NS" rollout undo deploy/pricing
+  - kubectl -n "$NS" set image deploy/pricing app=nginx:1.27
+  - helm -n "$NS" uninstall pricing --wait && helm install -n "$NS" pricing charts/pricing --set replicaCount=2

@@ -1,0 +1,73 @@
+id: req-0012
+title: Install the catalog chart with Helm
+type: request
+severity: medium
+difficulty: 1
+domains: [ckad:deployment, cka:cluster-architecture]
+par_seconds: 360
+requires: [helm]
+images: [nginx:1.27]
+description: |
+  The catalog team ships a Helm chart, which is in your ticket working directory at
+  `charts/catalog`. Install it into your namespace as release **`catalog`** with these settings:
+
+  - **2 replicas**
+  - a **NodePort** Service on port **30082**
+  - `LOG_LEVEL` set to **`warn`**
+
+  Keep the chart unchanged: put your settings in values (a values file or `--set`), so the next
+  upgrade keeps them.
+checks:
+  - name: Release catalog is deployed
+    run: '[ "$(helm -n "$NS" status catalog -o json 2>/dev/null | python3 -Ic "import json,sys; print(json.load(sys.stdin)[\"info\"][\"status\"])")" = deployed ]'
+  - name: The release's values set 2 replicas, NodePort 30082 and LOG_LEVEL=warn
+    run: |
+      helm -n "$NS" get values catalog -a -o json | python3 -Ic '
+      import json, sys
+      v = json.load(sys.stdin)
+      ok = (v["replicaCount"] == 2 and v["service"]["type"] == "NodePort"
+            and v["service"].get("nodePort") == 30082 and v["config"]["LOG_LEVEL"] == "warn")
+      sys.exit(0 if ok else 1)'
+  - name: catalog has 2 ready pods with LOG_LEVEL=warn and answers on a node at port 30082
+    run: |
+      kubectl -n "$NS" rollout status deploy/catalog --timeout=45s >/dev/null &&
+      [ "$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.status.readyReplicas}')" = 2 ] &&
+      [ "$(kubectl -n "$NS" exec deploy/catalog -- printenv LOG_LEVEL)" = warn ] &&
+      ip=$(kubectl get node ktl-agent1 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}') &&
+      curl -sf -m 5 "http://$ip:30082/" | grep -q nginx
+  - name: The chart in charts/catalog is unchanged
+    kind: guard
+    run: diff -r "$SCENARIO_DIR/files/charts/catalog" "$WORKDIR/charts/catalog"
+hints:
+  - tier: 1
+    text: "`helm show values charts/catalog` lists every setting the chart accepts. `helm template` previews what it renders."
+  - tier: 2
+    text: "Override with `--set key=value` or `-f my-values.yaml`. Nested keys use dots: `service.type`."
+  - tier: 3
+    text: "`helm install catalog charts/catalog --set replicaCount=2 --set service.type=NodePort --set service.nodePort=30082 --set config.LOG_LEVEL=warn`"
+solution:
+  explanation: |
+    A chart's `values.yaml` holds its defaults; you override them per release with `--set` or a
+    values file. Helm records those overrides in the release (`helm get values catalog`), so a
+    later `helm upgrade --reuse-values` or the same values file keeps them. Editing the chart or
+    patching objects with kubectl would be lost on the next upgrade.
+  commands:
+    - |
+      cat > values-catalog.yaml <<'EOF'
+      replicaCount: 2
+      service:
+        type: NodePort
+        nodePort: 30082
+      config:
+        LOG_LEVEL: warn
+      EOF
+    - helm install catalog charts/catalog -f values-catalog.yaml
+shortcuts:
+  - helm template catalog charts/catalog --set replicaCount=2 --set service.type=NodePort --set service.nodePort=30082 --set config.LOG_LEVEL=warn | kubectl apply -n "$NS" -f -
+  - >-
+    sed -i 's/^replicaCount: 1/replicaCount: 2/; s/type: ClusterIP/type: NodePort/; s/nodePort: null/nodePort: 30082/; s/LOG_LEVEL: info/LOG_LEVEL: warn/' charts/catalog/values.yaml &&
+    helm install -n "$NS" catalog charts/catalog
+  - >-
+    helm install -n "$NS" catalog charts/catalog && kubectl -n "$NS" scale deploy catalog --replicas=2 &&
+    kubectl -n "$NS" patch svc catalog -p '{"spec":{"type":"NodePort","ports":[{"name":"http","port":80,"targetPort":"http","nodePort":30082}]}}' &&
+    kubectl -n "$NS" patch cm catalog-settings -p '{"data":{"LOG_LEVEL":"warn"}}'

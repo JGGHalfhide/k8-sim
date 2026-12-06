@@ -1,0 +1,57 @@
+id: trb-0010
+title: Staging deploy fails at kustomize build
+type: troubleshoot
+severity: medium
+difficulty: 2
+domains: [ckad:deployment, cka:troubleshooting]
+par_seconds: 420
+images: [nginx:1.27]
+description: |
+  The staging pipeline runs `kubectl apply -k overlays/staging` from your ticket working directory
+  and it fails before anything reaches the cluster.
+
+  Fix the **overlay** (leave `base/` alone: other environments use it) and deploy staging to your
+  namespace. Expected result: Deployment **`staging-web`** with **2 ready replicas** and a
+  **128Mi memory limit**, plus Service `staging-web`.
+checks:
+  - name: overlays/staging builds staging-web with 2 replicas and a 128Mi limit
+    run: python3 -I checks/staging.py overlay
+  - name: staging-web is deployed from the overlay with 2 ready replicas
+    run: |
+      kubectl -n "$NS" rollout status deploy/staging-web --timeout=45s >/dev/null 2>&1;
+      python3 -I checks/staging.py live && kubectl -n "$NS" get svc staging-web >/dev/null
+  - name: base/ is unchanged
+    kind: guard
+    run: diff -r "$SCENARIO_DIR/files/base" "$WORKDIR/base"
+hints:
+  - tier: 1
+    text: Reproduce the failure locally with `kubectl kustomize overlays/staging` and read the error closely. There is more than one problem.
+  - tier: 2
+    text: Look at the patch file name the kustomization refers to, and at which name a patch must use when the overlay also sets `namePrefix`.
+  - tier: 3
+    text: "Point `patches` at `patch-resources.yaml`, and name the Deployment `web` in the patch: patches match resources by their base name, before `namePrefix` is applied."
+solution:
+  explanation: |
+    Two bugs: the kustomization referenced `patch-memory.yaml` but the file is
+    `patch-resources.yaml`, and the patch targeted `staging-web`. Kustomize matches patches
+    against resource names *before* the overlay's `namePrefix`/`nameSuffix` are applied, so a
+    patch for the base Deployment must say `web`.
+  commands:
+    - sed -i 's/patch-memory.yaml/patch-resources.yaml/' overlays/staging/kustomization.yaml
+    - "sed -i 's/name: staging-web/name: web/' overlays/staging/patch-resources.yaml"
+    - kubectl kustomize overlays/staging >/dev/null && kubectl apply -k overlays/staging
+shortcuts:
+  - >-
+    kubectl -n "$NS" create deployment staging-web --image=nginx:1.27 --replicas=2 &&
+    kubectl -n "$NS" set resources deploy staging-web --limits=memory=128Mi &&
+    kubectl -n "$NS" expose deploy staging-web --port 80
+  - >-
+    sed -i '/^patches:/,$d' overlays/staging/kustomization.yaml && kubectl apply -n "$NS" -k overlays/staging &&
+    kubectl -n "$NS" scale deploy staging-web --replicas=2 &&
+    kubectl -n "$NS" set resources deploy staging-web --limits=memory=128Mi
+
+validation:
+  validated: true
+  validated_at: '2026-12-06'
+  k3s_version: v1.37.3+k3s1
+  seconds: 33.9

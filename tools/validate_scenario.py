@@ -87,6 +87,14 @@ def static_validate(s: Scenario) -> list[str]:
     if errs:
         return errs
 
+    # Tools the ticket needs beyond kubectl must be declared, so the pool can skip it on hosts
+    # without them.
+    text = yaml.safe_dump(s.data)
+    if re.search(r"(^|[\s;|&(`\"'])helm\s", text) and "helm" not in s.requires:
+        errs.append("uses helm: add `requires: [helm]`")
+    for tool in s.missing_tools():
+        errs.append(f"requires {tool}, which is not installed on this host")
+
     if not s.id.startswith(PREFIX[s.type] + "-"):
         errs.append(f"id {s.id} must start with {PREFIX[s.type]}- for type {s.type}")
     if not s.dir.name.startswith(s.id):
@@ -157,6 +165,11 @@ def static_validate(s: Scenario) -> list[str]:
 
 
 # ---------------------------------------------------------------------------- dynamic
+def cwd_for(dep: Deployer, s: Scenario) -> Path:
+    """Solutions and shortcuts run where the player works: the ticket's working directory if it has one."""
+    return dep.workdir(s) if s.files_dir else s.dir
+
+
 def apply_solution(dep: Deployer, s: Scenario, player_kc: Path) -> None:
     ns = dep.ns(s)
     sol = s.solution
@@ -166,7 +179,7 @@ def apply_solution(dep: Deployer, s: Scenario, player_kc: Path) -> None:
         dep.kube.apply(text, ns, kubeconfig=player_kc, timeout=120)
     for cmd in sol.get("commands") or []:
         say(f"  $ {cmd}", DIM)
-        p = dep.kube.shell(cmd, cwd=s.dir, env=dep.script_env(s), timeout=180, kubeconfig=player_kc)
+        p = dep.kube.shell(cmd, cwd=cwd_for(dep, s), env=dep.script_env(s), timeout=180, kubeconfig=player_kc)
         if p.returncode != 0:
             raise Failed(f"solution command failed as the player ({p.returncode}): {cmd}\n{p.stdout}{p.stderr}")
 
@@ -224,7 +237,7 @@ def dynamic_validate(dep: Deployer, s: Scenario, solve_timeout: float, keep: boo
     for i, sc in enumerate(s.shortcuts, 1):
         say(f"shortcut {i}: {sc}")
         dep.deploy(s, logf)
-        p = dep.kube.shell(sc, cwd=s.dir, env=dep.script_env(s), timeout=120)
+        p = dep.kube.shell(sc, cwd=cwd_for(dep, s), env=dep.script_env(s), timeout=120)
         if s.type == "investigate":
             guess = p.stdout.strip()
             say(f"  guessed answer: {guess!r}", DIM)

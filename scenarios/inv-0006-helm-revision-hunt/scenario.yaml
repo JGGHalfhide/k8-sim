@@ -1,0 +1,55 @@
+id: inv-0006
+title: Which billing revision ran 4 replicas?
+type: investigate
+severity: low
+difficulty: 1
+domains: [ckad:deployment, cka:cluster-architecture]
+par_seconds: 240
+requires: [helm]
+images: [nginx:1.27]
+description: |
+  Finance noticed a cost spike from a few days ago. At one point the Helm release **`billing`**
+  in your namespace was upgraded to **4 replicas**, and a later upgrade scaled it back down.
+
+  Which **revision number** of `billing` set 4 replicas?
+answer:
+  prompt: revision number of billing that set replicaCount 4 (e.g. 3)
+setup:
+  steps:
+    - run: setup/history.sh
+checks:
+  - name: Answer is the revision that set 4 replicas
+    run: |
+      want=$(for r in $(helm -n "$NS" history billing -o json | python3 -Ic 'import json,sys; print(" ".join(str(x["revision"]) for x in json.load(sys.stdin)))'); do
+        [ "$(helm -n "$NS" get values billing --revision "$r" -o json | python3 -Ic 'import json,sys; print(json.load(sys.stdin).get("replicaCount"))')" = 4 ] && echo "$r"
+      done)
+      [ -n "$want" ] && [ "$(echo "$ANSWER" | tr -dc 0-9)" = "$want" ]
+  - name: Release billing still has its full history
+    kind: guard
+    run: '[ "$(helm -n "$NS" history billing -o json | python3 -Ic "import json,sys; print(json.load(sys.stdin)[0][\"revision\"])")" = 1 ]'
+hints:
+  - tier: 1
+    text: Helm keeps every revision of a release, and you can read the values each one was installed with.
+  - tier: 2
+    text: "`helm history billing` lists the revisions; `helm get values billing --revision N` shows one revision's values."
+  - tier: 3
+    text: "`for r in $(seq 1 6); do echo \"$r: $(helm get values billing --revision $r 2>/dev/null | grep replicaCount)\"; done`"
+solution:
+  explanation: |
+    Each `helm install`/`upgrade`/`rollback` stores a revision (as a Secret in the namespace)
+    with the chart and the user-supplied values. `helm history` lists them and
+    `helm get values --revision N` shows what each one set. The current state alone can't tell
+    you what happened in between.
+  commands:
+    - helm history billing
+    - |
+      for r in $(helm history billing -o json | python3 -c 'import json,sys; print(*[x["revision"] for x in json.load(sys.stdin)])'); do
+        echo "rev $r: $(helm get values billing --revision $r -o json)"
+      done
+  answer: |
+    for r in $(helm -n "$NS" history billing -o json | python3 -Ic 'import json,sys; print(" ".join(str(x["revision"]) for x in json.load(sys.stdin)))'); do
+      [ "$(helm -n "$NS" get values billing --revision "$r" -o json | python3 -Ic 'import json,sys; print(json.load(sys.stdin).get("replicaCount"))')" = 4 ] && echo "$r"
+    done
+shortcuts:
+  - helm -n "$NS" history billing -o json | python3 -Ic 'import json,sys; print(json.load(sys.stdin)[-1]["revision"])'
+  - echo 1

@@ -23,6 +23,10 @@
       "type": "array", "items": {"type": "string"}
     },
     "description": {"type": "string", "minLength": 20},
+    "requires": {
+      "description": "Host tools the player and checks need beyond kubectl. Scenarios whose tools are missing stay out of the pool.",
+      "type": "array", "items": {"enum": ["helm"]}, "uniqueItems": true
+    },
     "player_access": {
       "type": "object", "additionalProperties": false,
       "properties": {
