@@ -325,3 +325,17 @@ $("#new-shift").addEventListener("click", async () => {
 refresh();
 setInterval(refresh, 2000);
 setInterval(() => { if (state) tickTimer(state.tickets.find((x) => x.ticket_id === selected)); }, 1000);
+
+// ---------------------------------------------------------------- theme toggle (dark default)
+(() => {
+  const btn = document.getElementById("theme");
+  const sync = () => { btn.textContent = document.documentElement.dataset.theme === "light" ? "☾" : "☀"; };
+  btn.addEventListener("click", () => {
+    const light = document.documentElement.dataset.theme !== "light";
+    if (light) document.documentElement.dataset.theme = "light";
+    else delete document.documentElement.dataset.theme;
+    localStorage.setItem("ktl.theme", light ? "light" : "dark");
+    sync();
+  });
+  sync();
+})();

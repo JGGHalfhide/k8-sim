@@ -17,13 +17,14 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --r: 8px;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f4f6f8; --panel: #ffffff; --panel-2: #f0f3f6; --line: #d8dee5;
-    --text: #1b232c; --muted: #5d6b7a; --accent: #1f6fd1;
-    --ok: #1d8a55; --bad: #c8382f; --warn: #a86d00;
-    --critical: #c8382f; --high: #c4621f; --medium: #9a7a00; --low: #44708f;
-  }
+:root { color-scheme: dark; }
+/* Dark is the default; the topbar toggle switches to light and remembers it. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f8; --panel: #ffffff; --panel-2: #f0f3f6; --line: #d8dee5;
+  --text: #1b232c; --muted: #5d6b7a; --accent: #1f6fd1;
+  --ok: #1d8a55; --bad: #c8382f; --warn: #a86d00;
+  --critical: #c8382f; --high: #c4621f; --medium: #9a7a00; --low: #44708f;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -44,7 +45,7 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .stat b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .stat span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .shift-actions { display: flex; align-items: center; gap: 8px; }
-select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+select { color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 
 /* buttons */
 .btn {
@@ -53,6 +54,7 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
   padding: 6px 14px; cursor: pointer; white-space: nowrap;
 }
 .btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn.icon { padding: 6px 10px; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
