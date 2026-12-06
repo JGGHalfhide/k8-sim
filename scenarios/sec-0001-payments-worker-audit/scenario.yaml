@@ -1,0 +1,62 @@
+id: sec-0001
+title: Audit finding on payments-worker
+type: security
+severity: critical
+difficulty: 2
+domains: [cks:microservice-vulnerabilities, ckad:security]
+par_seconds: 420
+images: [busybox:1.36]
+description: |
+  A security review flagged Deployment `payments-worker`:
+
+  - a **privileged** container
+  - running as **root**
+  - a **hostPath** mount of the node's `/etc`
+
+  Remove all three findings without taking the workload down: it must keep one ready replica.
+setup:
+  steps:
+    - apply: setup/payments.yaml
+    - wait: deployment/payments-worker --for=condition=Available
+checks:
+  - name: No container runs privileged
+    run: |
+      ! kubectl -n "$NS" get deploy payments-worker -o jsonpath='{.spec.template.spec.containers[*].securityContext.privileged}' | grep -q true
+  - name: Pods are required to run as non-root
+    run: |
+      kubectl -n "$NS" get deploy payments-worker -o jsonpath='{.spec.template.spec.securityContext.runAsNonRoot} {.spec.template.spec.containers[0].securityContext.runAsNonRoot}' | grep -q true
+  - name: Running container's user is not root
+    run: |
+      [ "$(kubectl -n "$NS" exec deploy/payments-worker -- id -u)" != 0 ]
+  - name: No hostPath volumes remain
+    run: |
+      ! kubectl -n "$NS" get deploy payments-worker -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}' | grep -q .
+  - name: payments-worker has a ready replica
+    kind: guard
+    run: |
+      kubectl -n "$NS" rollout status deploy/payments-worker --timeout=30s &&
+      [ "$(kubectl -n "$NS" get deploy payments-worker -o jsonpath='{.status.readyReplicas}')" = 1 ]
+hints:
+  - tier: 1
+    text: Read the pod template's securityContext and volumes (`kubectl get deploy payments-worker -o yaml`).
+  - tier: 2
+    text: runAsNonRoot only works when the container has a non-root user to run as; busybox defaults to root, so the pod won't start without an explicit user.
+  - tier: 3
+    text: Set privileged false, runAsNonRoot true with runAsUser 10001, and remove the hostPath volume and its volumeMount.
+solution:
+  explanation: |
+    Drop privileged mode, require a non-root user and delete the hostPath volume together
+    with its mount. The image needs an explicit `runAsUser` because busybox defaults to
+    root: with only `runAsNonRoot: true` the kubelet refuses to start the container.
+  apply: solution/fix.yaml
+shortcuts:
+  - kubectl -n "$NS" delete deploy payments-worker
+  - kubectl -n "$NS" scale deploy payments-worker --replicas=0
+  - |
+    kubectl -n "$NS" patch deploy payments-worker --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/securityContext","value":{"privileged":false,"runAsNonRoot":true}},{"op":"remove","path":"/spec/template/spec/volumes"},{"op":"remove","path":"/spec/template/spec/containers/0/volumeMounts"}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 82.3

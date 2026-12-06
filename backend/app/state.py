@@ -1,0 +1,412 @@
+"""Ticket state machine and SQLite persistence.
+
+    open --Start--> deploying --ready--> in_progress --checks pass--> resolved
+      ^                 |                     |  \\--Quit-------------> forfeited
+      +--setup fails----+                     +--Reset--> deploying (timer + hints carry over)
+
+Resolved and forfeited tickets have their namespace torn down in the background.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import random
+import sqlite3
+import threading
+import time
+from typing import Any, Callable
+
+from . import scoring
+from .checker import all_passed, run_checks
+from .config import Config
+from .deploy import Deployer, DeployError
+from .queue import generate_shift
+from .scenarios import Scenario, load_all
+
+log = logging.getLogger("ktl.state")
+
+OPEN, DEPLOYING, IN_PROGRESS, RESOLVED, FORFEITED = "open", "deploying", "in_progress", "resolved", "forfeited"
+ACTIVE = (DEPLOYING, IN_PROGRESS)
+CLOSED = (RESOLVED, FORFEITED)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS shifts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at REAL NOT NULL,
+    closed_at REAL
+);
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    scenario_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open',
+    ready_at REAL,          -- first time setup finished: the timer start, kept across resets
+    ended_at REAL,
+    hints_revealed INTEGER NOT NULL DEFAULT 0,
+    points INTEGER,
+    score_json TEXT,
+    last_results_json TEXT,
+    last_error TEXT,
+    progress TEXT,
+    torn_down INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    at REAL NOT NULL,
+    passed INTEGER NOT NULL,
+    results_json TEXT NOT NULL,
+    answer TEXT
+);
+"""
+
+
+class LabError(Exception):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
+
+
+class Lab:
+    def __init__(self, cfg: Config, deployer: Deployer | None = None, *, spawn: Callable | None = None):
+        self.cfg = cfg
+        self.dep = deployer or Deployer(cfg)
+        self.lock = threading.RLock()
+        self._ticket_locks: dict[int, threading.Lock] = {}
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        (cfg.data_dir / "logs").mkdir(exist_ok=True)
+        self.db = sqlite3.connect(cfg.db_path, check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        self._spawn = spawn or (lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start())
+        self.reload_scenarios()
+
+    # ------------------------------------------------------------------ scenarios
+    def reload_scenarios(self) -> None:
+        self.scenarios: dict[str, Scenario] = load_all(self.cfg.scenarios_dir)
+
+    def pool(self) -> list[Scenario]:
+        allow = bool(self.cfg.queue.get("include_unvalidated"))
+        return [s for s in self.scenarios.values() if s.validated or allow]
+
+    # ------------------------------------------------------------------ helpers
+    def _q(self, sql: str, *args: Any) -> list[sqlite3.Row]:
+        with self.lock:
+            return self.db.execute(sql, args).fetchall()
+
+    def _x(self, sql: str, *args: Any) -> int:
+        with self.lock:
+            return self.db.execute(sql, args).lastrowid
+
+    def _ticket(self, tid: int) -> sqlite3.Row:
+        rows = self._q("SELECT * FROM tickets WHERE id=?", tid)
+        if not rows:
+            raise LabError(f"no ticket {tid}", 404)
+        return rows[0]
+
+    def _scenario(self, row: sqlite3.Row) -> Scenario:
+        s = self.scenarios.get(row["scenario_id"])
+        if not s:
+            raise LabError(f"scenario {row['scenario_id']} is no longer in the repo", 410)
+        return s
+
+    def _tlock(self, tid: int) -> threading.Lock:
+        with self.lock:
+            return self._ticket_locks.setdefault(tid, threading.Lock())
+
+    def _logger(self, tid: int, scenario_id: str) -> Callable[[str], None]:
+        path = self.cfg.data_dir / "logs" / f"ticket-{tid}-{scenario_id}.log"
+
+        def logf(msg: str) -> None:
+            line = f"{time.strftime('%H:%M:%S')} {msg}"
+            log.info("[%s] %s", scenario_id, msg)
+            with open(path, "a") as f:
+                f.write(line + "\n")
+            if not msg.startswith("  |"):
+                self._x("UPDATE tickets SET progress=? WHERE id=?", msg, tid)
+
+        return logf
+
+    def current_shift(self) -> sqlite3.Row | None:
+        rows = self._q("SELECT * FROM shifts WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1")
+        return rows[0] if rows else None
+
+    def active_count(self) -> int:
+        return self._q(
+            f"SELECT COUNT(*) c FROM tickets WHERE state IN ({','.join('?' * len(ACTIVE))})", *ACTIVE
+        )[0]["c"]
+
+    def resolve_ref(self, ref: str | int) -> int:
+        """Accept a ticket id or a scenario id from the current shift."""
+        if isinstance(ref, int) or str(ref).isdigit():
+            return int(ref)
+        shift = self.current_shift()
+        if shift:
+            rows = self._q("SELECT id FROM tickets WHERE shift_id=? AND scenario_id=?", shift["id"], str(ref))
+            if rows:
+                return rows[0]["id"]
+        raise LabError(f"no ticket {ref} in the current shift", 404)
+
+    # ------------------------------------------------------------------ startup
+    def recover(self) -> None:
+        """After a restart, anything mid-deploy is unknown: tear it down and reopen it."""
+        for row in self._q("SELECT * FROM tickets WHERE state=?", DEPLOYING):
+            self._x("UPDATE tickets SET state=?, last_error=?, progress=NULL WHERE id=?",
+                    OPEN, "backend restarted during setup", row["id"])
+            if row["scenario_id"] in self.scenarios:
+                self._spawn(self._teardown, row["id"], False)
+        for row in self._q("SELECT * FROM tickets WHERE state IN (?,?) AND torn_down=0", RESOLVED, FORFEITED):
+            if row["scenario_id"] in self.scenarios:
+                self._spawn(self._teardown, row["id"], True)
+
+    # ------------------------------------------------------------------ shifts
+    def new_shift(self, size: int | None = None, rng: random.Random | None = None) -> int:
+        with self.lock:
+            if self.active_count():
+                raise LabError("finish, quit or wait for active tickets before starting a new shift", 409)
+            q = self.cfg.queue
+            n = int(q.get("no_repeat_shifts", 3))
+            recent_shift_ids = [r["id"] for r in self._q("SELECT id FROM shifts ORDER BY id DESC LIMIT ?", n)]
+            recent = {
+                r["scenario_id"]
+                for sid in recent_shift_ids
+                for r in self._q("SELECT scenario_id FROM tickets WHERE shift_id=?", sid)
+            }
+            picks = generate_shift(self.pool(), size or int(q.get("default_size", 7)), recent, q, rng)
+            now = time.time()
+            self._x("UPDATE shifts SET closed_at=? WHERE closed_at IS NULL", now)
+            shift_id = self._x("INSERT INTO shifts (created_at) VALUES (?)", now)
+            for i, s in enumerate(picks):
+                self._x("INSERT INTO tickets (shift_id, scenario_id, position) VALUES (?,?,?)", shift_id, s.id, i)
+            return shift_id
+
+    # ------------------------------------------------------------------ actions
+    def start(self, tid: int) -> None:
+        with self.lock:
+            row = self._ticket(tid)
+            s = self._scenario(row)
+            if row["state"] != OPEN:
+                raise LabError(f"ticket is {row['state']}, not open", 409)
+            if self._busy_namespace(s.id, tid):
+                raise LabError("that scenario's namespace is still being cleaned up; try again shortly", 409)
+            max_active = int(self.cfg.queue.get("max_active", 2))
+            if self.active_count() >= max_active:
+                raise LabError(f"at most {max_active} tickets can be active at once", 409)
+            self._x("UPDATE tickets SET state=?, last_error=NULL, progress=? WHERE id=?", DEPLOYING, "queued", tid)
+        self._spawn(self._deploy, tid, False)
+
+    def _busy_namespace(self, scenario_id: str, tid: int) -> bool:
+        rows = self._q(
+            "SELECT 1 FROM tickets WHERE scenario_id=? AND id<>? AND torn_down=0 AND state IN (?,?,?,?)",
+            scenario_id, tid, DEPLOYING, IN_PROGRESS, RESOLVED, FORFEITED,
+        )
+        return bool(rows)
+
+    def _deploy(self, tid: int, is_reset: bool) -> None:
+        row = self._ticket(tid)
+        s = self._scenario(row)
+        logf = self._logger(tid, s.id)
+        with self._tlock(tid):
+            try:
+                if is_reset:
+                    logf("reset: tearing down")
+                    self.dep.teardown(s, logf, keep_player=True)
+                self.dep.deploy(s, logf, keep_player=is_reset)
+            except DeployError as e:
+                # A failed reset also tears down the player; the ticket goes back to open.
+                try:
+                    self.dep.teardown(s, logf)
+                except Exception:  # pragma: no cover
+                    pass
+                self._x("UPDATE tickets SET state=?, last_error=?, torn_down=1 WHERE id=?", OPEN, str(e), tid)
+                return
+            except Exception as e:  # pragma: no cover - unexpected
+                log.exception("deploy crashed")
+                self._x("UPDATE tickets SET state=?, last_error=? WHERE id=?", OPEN, f"internal error: {e}", tid)
+                return
+            now = time.time()
+            self._x(
+                "UPDATE tickets SET state=?, ready_at=COALESCE(ready_at, ?), torn_down=0 WHERE id=?",
+                IN_PROGRESS, now, tid,
+            )
+
+    def hint(self, tid: int) -> dict[str, Any]:
+        with self.lock:
+            row = self._ticket(tid)
+            s = self._scenario(row)
+            if row["state"] not in ACTIVE:
+                raise LabError("hints are available while a ticket is in progress", 409)
+            if row["hints_revealed"] >= len(s.hints):
+                raise LabError("all hints are already revealed", 409)
+            self._x("UPDATE tickets SET hints_revealed=hints_revealed+1 WHERE id=?", tid)
+            return s.hints[row["hints_revealed"]]
+
+    def resolve(self, tid: int, answer: str = "") -> dict[str, Any]:
+        lock = self._tlock(tid)
+        if not lock.acquire(blocking=False):
+            raise LabError("this ticket is busy (deploying, resetting or checking)", 409)
+        try:
+            row = self._ticket(tid)
+            s = self._scenario(row)
+            if row["state"] != IN_PROGRESS:
+                raise LabError(f"ticket is {row['state']}, not in progress", 409)
+            if s.type == "investigate" and not answer.strip():
+                raise LabError("this ticket needs an answer", 400)
+            logf = self._logger(tid, s.id)
+            logf(f"running checks (answer={answer!r})" if answer else "running checks")
+            results = run_checks(self.dep, s, answer, logf)
+            passed = all_passed(results)
+            now = time.time()
+            rj = json.dumps([r.dict() for r in results])
+            self._x("INSERT INTO attempts (ticket_id, at, passed, results_json, answer) VALUES (?,?,?,?,?)",
+                    tid, now, int(passed), rj, answer or None)
+            out: dict[str, Any] = {"passed": passed, "results": [r.dict() for r in results]}
+            with self.lock:
+                if passed:
+                    sc = scoring.score(
+                        difficulty=s.difficulty, severity=s.severity,
+                        elapsed_seconds=now - (row["ready_at"] or now), par_seconds=s.par_seconds,
+                        hints_revealed=row["hints_revealed"], cfg=self.cfg.scoring,
+                    )
+                    self._x(
+                        "UPDATE tickets SET state=?, ended_at=?, points=?, score_json=?, last_results_json=? WHERE id=?",
+                        RESOLVED, now, sc["points"], json.dumps(sc), rj, tid,
+                    )
+                    out["score"] = sc
+                else:
+                    self._x("UPDATE tickets SET last_results_json=? WHERE id=?", rj, tid)
+                    if self.cfg.scoring.get("failed_check_reveals_hint", True) and row["hints_revealed"] < len(s.hints):
+                        self._x("UPDATE tickets SET hints_revealed=hints_revealed+1 WHERE id=?", tid)
+                        out["revealed_hint"] = s.hints[row["hints_revealed"]]
+        finally:
+            lock.release()
+        if passed:
+            self._spawn(self._teardown, tid, True)
+        return out
+
+    def reset(self, tid: int) -> None:
+        with self.lock:
+            row = self._ticket(tid)
+            if row["state"] != IN_PROGRESS:
+                raise LabError(f"ticket is {row['state']}, not in progress", 409)
+            if self._tlock(tid).locked():
+                raise LabError("this ticket is busy", 409)
+            self._x("UPDATE tickets SET state=?, progress=? WHERE id=?", DEPLOYING, "reset queued", tid)
+        self._spawn(self._deploy, tid, True)
+
+    def quit(self, tid: int) -> dict[str, Any]:
+        with self.lock:
+            row = self._ticket(tid)
+            s = self._scenario(row)
+            if row["state"] not in (OPEN, IN_PROGRESS):
+                raise LabError(f"ticket is {row['state']}; it can be quit when open or in progress", 409)
+            if self._tlock(tid).locked():
+                raise LabError("this ticket is busy", 409)
+            was_deployed = row["state"] == IN_PROGRESS
+            self._x("UPDATE tickets SET state=?, ended_at=?, points=0 WHERE id=?", FORFEITED, time.time(), tid)
+        if was_deployed:
+            self._spawn(self._teardown, tid, True)
+        else:
+            self._x("UPDATE tickets SET torn_down=1 WHERE id=?", tid)
+        return self.solution(s)
+
+    def _teardown(self, tid: int, mark: bool) -> None:
+        row = self._ticket(tid)
+        s = self._scenario(row)
+        logf = self._logger(tid, s.id)
+        with self._tlock(tid):
+            try:
+                self.dep.teardown(s, logf)
+                if mark:
+                    self._x("UPDATE tickets SET torn_down=1 WHERE id=?", tid)
+            except Exception as e:  # pragma: no cover
+                logf(f"teardown failed: {e}")
+
+    # ------------------------------------------------------------------ views
+    def solution(self, s: Scenario) -> dict[str, Any]:
+        sol = dict(s.solution)
+        if sol.get("apply"):
+            p = s.dir / sol["apply"]
+            sol["apply_content"] = p.read_text() if p.exists() else None
+        return sol
+
+    def kubeconfig(self, tid: int) -> str:
+        row = self._ticket(tid)
+        s = self._scenario(row)
+        if row["state"] != IN_PROGRESS:
+            raise LabError("the kubeconfig is available while the ticket is in progress", 409)
+        p = self.dep.kubeconfig_path(s)
+        if not p.exists():
+            raise LabError("kubeconfig missing; try Reset", 410)
+        return p.read_text()
+
+    def ticket_view(self, row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
+        now = now or time.time()
+        s = self.scenarios.get(row["scenario_id"])
+        v: dict[str, Any] = {
+            "ticket_id": row["id"],
+            "scenario_id": row["scenario_id"],
+            "state": row["state"],
+            "namespace": self.cfg.ns_for(row["scenario_id"]),
+            "hints_revealed": row["hints_revealed"],
+            "points": row["points"],
+            "score": json.loads(row["score_json"]) if row["score_json"] else None,
+            "last_results": json.loads(row["last_results_json"]) if row["last_results_json"] else None,
+            "last_error": row["last_error"],
+            "progress": row["progress"] if row["state"] == DEPLOYING else None,
+            "torn_down": bool(row["torn_down"]),
+        }
+        if row["ready_at"]:
+            end = row["ended_at"] or now
+            v["elapsed_seconds"] = round(end - row["ready_at"], 1)
+        if s is None:
+            v.update({"title": f"(missing scenario {row['scenario_id']})", "missing": True})
+            return v
+        v.update(s.public())
+        v["worth"] = round(scoring.ticket_points(s.difficulty, s.severity, self.cfg.scoring))
+        v["hints"] = [h["text"] for h in s.hints[: row["hints_revealed"]]]
+        if row["state"] == FORFEITED:
+            v["solution"] = self.solution(s)
+        return v
+
+    def state(self) -> dict[str, Any]:
+        shift = self.current_shift()
+        out: dict[str, Any] = {
+            "shift": None, "tickets": [], "pool_size": len(self.pool()),
+            "max_active": int(self.cfg.queue.get("max_active", 2)),
+            "queue": {k: self.cfg.queue.get(k) for k in ("default_size", "min_size", "max_size")},
+        }
+        if not shift:
+            return out
+        now = time.time()
+        rows = self._q("SELECT * FROM tickets WHERE shift_id=? ORDER BY position", shift["id"])
+        tickets = [self.ticket_view(r, now) for r in rows]
+        out["shift"] = {
+            "id": shift["id"],
+            "created_at": shift["created_at"],
+            "score": sum(t["points"] or 0 for t in tickets),
+            "resolved": sum(1 for t in tickets if t["state"] == RESOLVED),
+            "forfeited": sum(1 for t in tickets if t["state"] == FORFEITED),
+            "total": len(tickets),
+        }
+        out["tickets"] = tickets
+        return out
+
+    def history(self, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self._q(
+            """SELECT s.id, s.created_at, s.closed_at, COUNT(t.id) total,
+                      SUM(t.state='resolved') resolved, SUM(t.state='forfeited') forfeited,
+                      COALESCE(SUM(t.points),0) score
+               FROM shifts s LEFT JOIN tickets t ON t.shift_id=s.id
+               GROUP BY s.id ORDER BY s.id DESC LIMIT ?""",
+            limit,
+        )
+        return [dict(r) for r in rows]
+
+
+def open_lab(cfg: Config) -> Lab:
+    lab = Lab(cfg)
+    lab.recover()
+    return lab
+

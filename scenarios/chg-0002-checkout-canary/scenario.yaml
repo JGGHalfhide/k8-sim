@@ -1,0 +1,64 @@
+id: chg-0002
+title: Canary release for checkout v2
+type: change
+severity: medium
+difficulty: 2
+domains: [ckad:deployment, cka:workloads-scheduling]
+par_seconds: 600
+images: [busybox:1.36]
+description: |
+  Checkout v2 is ready for a canary. Today the `checkout` Service only sends traffic to the
+  `checkout` Deployment (3 replicas, labels `app=checkout, track=stable`).
+
+  1. Create Deployment **`checkout-canary`** with **1 replica**: the same pod template as
+     `checkout`, but labelled `track=canary` and with env `VERSION=v2`.
+  2. Make the `checkout` Service balance across **both** tracks, so roughly 1 in 4 requests
+     hits v2.
+
+  Leave the stable Deployment as it is.
+setup:
+  steps:
+    - apply: setup/checkout.yaml
+    - wait: deployment/checkout --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: checkout-canary runs 1 ready v2 replica labelled app=checkout, track=canary
+    run: |
+      kubectl -n "$NS" rollout status deploy/checkout-canary --timeout=30s &&
+      [ "$(kubectl -n "$NS" get deploy checkout-canary -o jsonpath='{.status.readyReplicas} {.spec.template.metadata.labels.app} {.spec.template.metadata.labels.track} {.spec.template.spec.containers[0].env[?(@.name=="VERSION")].value}')" = "1 checkout canary v2" ]
+  - name: Service checkout has 4 endpoints across both tracks
+    run: |
+      [ "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=checkout -o jsonpath='{.items[*].endpoints[*].addresses[0]}' | wc -w)" -eq 4 ]
+  - name: Requests through the Service reach both v1 and v2
+    timeout_seconds: 90
+    run: |
+      out=$(kubectl -n "$NS" exec client -- sh -c 'for i in $(seq 1 40); do wget -qO- -T 2 http://checkout; done')
+      echo "$out" | grep -qx v1 && echo "$out" | grep -qx v2
+  - name: Stable checkout is unchanged at 3 replicas of v1
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy checkout -o jsonpath='{.status.readyReplicas} {.spec.template.metadata.labels.track} {.spec.template.spec.containers[0].env[?(@.name=="VERSION")].value}')" = "3 stable v1" ]
+hints:
+  - tier: 1
+    text: A Service load-balances across every ready pod its selector matches.
+  - tier: 2
+    text: If the Service selects only `app=checkout`, both tracks match. Three stable pods plus one canary gives about 25%.
+  - tier: 3
+    text: Export checkout's YAML, rename it checkout-canary, set replicas 1, track canary (selector and template) and VERSION v2; then remove `track` from the Service selector.
+solution:
+  explanation: |
+    Canary by replica ratio: run v2 under the same `app` label with a different `track`, and
+    widen the Service selector to `app=checkout`. With 3 stable and 1 canary pods, about 25%
+    of connections hit v2. Scaling the two Deployments adjusts the split.
+  apply: solution/canary.yaml
+  commands:
+    - kubectl -n t-chg-0002 patch svc checkout --type json -p '[{"op":"remove","path":"/spec/selector/track"}]'
+shortcuts:
+  - kubectl -n "$NS" patch svc checkout --type json -p '[{"op":"remove","path":"/spec/selector/track"}]' && kubectl -n "$NS" set env deploy/checkout VERSION=v2
+  - kubectl -n "$NS" apply -f "$SCENARIO_DIR/solution/canary.yaml"
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 42.4

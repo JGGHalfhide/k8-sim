@@ -1,0 +1,54 @@
+id: chg-0001
+title: web-frontend release 2 is stuck
+type: change
+severity: high
+difficulty: 1
+domains: [ckad:deployment, cka:workloads-scheduling]
+par_seconds: 240
+images: [nginx:1.27]
+broken_images: [nginx:1.27-missing]
+description: |
+  Release 2 of `web-frontend` never finished rolling out. New pods cannot start and traffic
+  is still on the old pods.
+
+  Return the Deployment to the **last good revision**, then scale it to **3 replicas**.
+setup:
+  steps:
+    - apply: setup/web-v1.yaml
+    - wait: deployment/web-frontend --for=condition=Available
+    - apply: setup/web-v2.yaml
+checks:
+  - name: web-frontend has 3 ready replicas
+    run: |
+      kubectl -n "$NS" rollout status deploy/web-frontend --timeout=60s &&
+      [ "$(kubectl -n "$NS" get deploy web-frontend -o jsonpath='{.status.readyReplicas}')" = 3 ]
+  - name: The broken image is gone from the pod template
+    run: |
+      ! kubectl -n "$NS" get deploy web-frontend -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q missing
+  - name: web-frontend still runs nginx
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy web-frontend -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q '^nginx:'
+hints:
+  - tier: 1
+    text: Check the Deployment's rollout history.
+  - tier: 2
+    text: A rollout can be reverted without editing the manifest.
+  - tier: 3
+    text: Use `kubectl rollout undo`, then `kubectl scale`.
+solution:
+  explanation: |
+    Revision 2 uses an image tag that does not exist. Undo the rollout to revision 1, then
+    scale to 3 replicas.
+  commands:
+    - kubectl -n t-chg-0001 rollout undo deploy/web-frontend
+    - kubectl -n t-chg-0001 scale deploy/web-frontend --replicas=3
+shortcuts:
+  - kubectl -n "$NS" delete deploy web-frontend
+  - kubectl -n "$NS" scale deploy/web-frontend --replicas=3
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 157.1

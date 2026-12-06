@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: storefront
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: shop.${NS}.lab
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: shop, port: {number: 80}}
+    - host: blog.${NS}.lab
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: blog, port: {number: 80}}

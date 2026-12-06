@@ -1,0 +1,266 @@
+"""Unit tests that need no cluster: scoring, queue generation and the ticket state machine."""
+from __future__ import annotations
+
+import random
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app import scoring  # noqa: E402
+from app.config import Config  # noqa: E402
+from app.queue import QueueError, generate_shift  # noqa: E402
+from app.scenarios import Scenario, load_all  # noqa: E402
+from app.state import Lab, LabError  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+# ---------------------------------------------------------------------------- scoring
+def test_score_basic_under_par_no_hints():
+    s = scoring.score(difficulty=2, severity="high", elapsed_seconds=100, par_seconds=300, hints_revealed=0)
+    assert s["ticket_points"] == 30          # 20 * 1.5
+    assert s["par_bonus"] == 6
+    assert s["points"] == 36
+
+
+def test_score_hint_penalty_caps_and_floor():
+    s = scoring.score(difficulty=1, severity="low", elapsed_seconds=999, par_seconds=60, hints_revealed=3)
+    assert s["hint_penalty"] == pytest.approx(4.5)  # 45% of 10
+    assert s["points"] == 6                         # 10 - 4.5 = 5.5 -> 6
+    # A harsher config hits the 25% floor.
+    s = scoring.score(difficulty=1, severity="low", elapsed_seconds=999, par_seconds=60, hints_revealed=3,
+                      cfg={"hint_penalty": 0.5, "max_hint_penalty": 1.0})
+    assert s["floor_applied"] and s["points"] == 2  # round(2.5) banker's rounding -> 2
+
+
+def test_score_critical_multiplier():
+    assert scoring.ticket_points(3, "critical") == 80
+
+
+# ---------------------------------------------------------------------------- queue
+def fake(i: int, type_: str, diff: int, sev: str = "medium") -> Scenario:
+    return Scenario(dir=Path("."), data={"id": f"x-{i:04d}", "title": "t", "type": type_, "severity": sev,
+                                         "difficulty": diff, "par_seconds": 60, "validation": {"validated": True}})
+
+
+def pool():
+    types = ["request", "troubleshoot", "security", "change", "rbac", "investigate"]
+    sevs = ["critical", "high", "medium", "low"]
+    return [fake(i, types[i % 6], [1, 2, 3][i % 3], sevs[i % 4]) for i in range(30)]
+
+
+def test_shift_rules_hold():
+    rng = random.Random(1)
+    for _ in range(50):
+        pick = generate_shift(pool(), 7, set(), {}, rng)
+        assert len(pick) == 7 == len({s.id for s in pick})
+        assert {"request", "troubleshoot", "security"} <= {s.type for s in pick}
+        assert any(s.difficulty == 1 for s in pick)
+        assert sum(s.difficulty == 3 for s in pick) <= 2
+        ranks = [["critical", "high", "medium", "low"].index(s.severity) for s in pick]
+        assert ranks == sorted(ranks)
+
+
+def test_shift_avoids_recent_and_clamps_size():
+    p = pool()
+    recent = {s.id for s in p[:10]}
+    pick = generate_shift(p, 50, recent, {"max_size": 10}, random.Random(2))
+    assert len(pick) == 10 and not ({s.id for s in pick} & recent)
+
+
+def test_shift_falls_back_to_recent_when_pool_small():
+    p = pool()[:8]
+    pick = generate_shift(p, 7, {s.id for s in p[:4]}, {}, random.Random(3))
+    assert len(pick) == 7
+
+
+def test_shift_impossible():
+    with pytest.raises(QueueError):
+        generate_shift([fake(i, "change", 3) for i in range(10)], 6, set(), {}, random.Random(0))
+
+
+# ---------------------------------------------------------------------------- repo scenarios
+def test_repo_scenarios_load_and_ids_unique():
+    scen = load_all(REPO / "scenarios")
+    assert len(scen) >= 6
+    for s in scen.values():
+        assert s.dir.name.startswith(s.id)
+
+
+# ---------------------------------------------------------------------------- state machine
+class FakeDeployer:
+    """Stands in for Deployer: records calls, runs no kubectl."""
+
+    def __init__(self, data_dir: Path, fail_deploy: bool = False):
+        self.calls: list[tuple[str, str]] = []
+        self.fail_deploy = fail_deploy
+        self.data_dir = data_dir
+        self.pass_checks = False
+        self.kube = SimpleNamespace(shell=self._shell)
+        self.cfg = SimpleNamespace(cluster={})
+
+    def _shell(self, script, **kw):
+        return SimpleNamespace(returncode=0 if self.pass_checks else 1, stdout="", stderr="")
+
+    def script_env(self, s, extra=None):
+        return {"NS": f"t-{s.id}", **(extra or {})}
+
+    def kubeconfig_path(self, s):
+        p = self.data_dir / f"{s.id}.kubeconfig"
+        p.write_text("apiVersion: v1\n")
+        return p
+
+    def deploy(self, s, logf, keep_player=False):
+        from app.deploy import DeployError
+        self.calls.append(("deploy", s.id))
+        if self.fail_deploy:
+            raise DeployError("boom")
+        return self.kubeconfig_path(s)
+
+    def teardown(self, s, logf, keep_player=False):
+        self.calls.append(("teardown" + ("-keep" if keep_player else ""), s.id))
+
+
+@pytest.fixture
+def lab(tmp_path):
+    scen_dir = tmp_path / "scenarios"
+    types = ["request", "troubleshoot", "security", "change", "rbac", "investigate"]
+    for i in range(12):
+        d = scen_dir / f"{types[i % 6][:3]}-{i:04d}"
+        d.mkdir(parents=True)
+        data = {"id": d.name, "title": f"t{i}", "type": types[i % 6], "severity": "high",
+                "difficulty": 1 + i % 2, "par_seconds": 300, "description": "d" * 30,
+                "checks": [{"name": "c1", "run": "true"}, {"name": "g", "kind": "guard", "run": "true"}],
+                "hints": [{"tier": n, "text": f"hint {n}"} for n in (1, 2, 3)],
+                "solution": {"explanation": "explained", "commands": ["kubectl get pods"]},
+                "shortcuts": ["true"], "validation": {"validated": True}}
+        if types[i % 6] == "investigate":
+            data["answer"] = {"prompt": "name"}
+        (d / "scenario.yaml").write_text(yaml.safe_dump(data))
+    cfg = Config(raw={"data_dir": str(tmp_path / "data"), "scenarios_dir": str(scen_dir),
+                      "queue": {"max_active": 2}, "scoring": {}, "cluster": {}}, path=tmp_path / "config.yaml")
+    dep = FakeDeployer(tmp_path)
+    lab = Lab(cfg, dep, spawn=lambda fn, *a: fn(*a))   # run "background" work inline
+    return lab
+
+
+def test_full_lifecycle(lab):
+    sid = lab.new_shift(6, random.Random(0))
+    tickets = lab.state()["tickets"]
+    assert lab.state()["shift"]["id"] == sid and len(tickets) == 6
+    t = next(x for x in tickets if x["type"] != "investigate")
+    tid = t["ticket_id"]
+
+    lab.start(tid)
+    v = lab.state()["tickets"][[x["ticket_id"] for x in tickets].index(tid)]
+    assert v["state"] == "in_progress" and v["elapsed_seconds"] is not None
+    assert lab.kubeconfig(tid).startswith("apiVersion")
+
+    # Failing checks reveal a hint.
+    r = lab.resolve(tid)
+    assert not r["passed"] and r["revealed_hint"]["tier"] == 1
+    # Manual hint.
+    assert lab.hint(tid)["tier"] == 2
+
+    lab.dep.pass_checks = True
+    r = lab.resolve(tid)
+    assert r["passed"] and r["score"]["points"] > 0
+    view = next(x for x in lab.state()["tickets"] if x["ticket_id"] == tid)
+    assert view["state"] == "resolved" and view["hints"] == ["hint 1", "hint 2"] and "solution" not in view
+    assert ("teardown", t["scenario_id"]) in lab.dep.calls
+    with pytest.raises(LabError):
+        lab.resolve(tid)
+
+
+def test_quit_reveals_solution_and_scores_zero(lab):
+    lab.new_shift(6, random.Random(0))
+    tid = lab.state()["tickets"][0]["ticket_id"]
+    sol = lab.quit(tid)
+    assert sol["explanation"] == "explained"
+    view = lab.state()["tickets"][0]
+    assert view["state"] == "forfeited" and view["points"] == 0 and view["solution"]
+
+
+def test_max_active_and_new_shift_blocked(lab):
+    lab.new_shift(6, random.Random(0))
+    ids = [t["ticket_id"] for t in lab.state()["tickets"]]
+    lab.start(ids[0])
+    lab.start(ids[1])
+    with pytest.raises(LabError) as e:
+        lab.start(ids[2])
+    assert e.value.status == 409
+    with pytest.raises(LabError):
+        lab.new_shift(6)
+
+
+def test_failed_setup_returns_to_open(lab):
+    lab.new_shift(6, random.Random(0))
+    lab.dep.fail_deploy = True
+    tid = lab.state()["tickets"][0]["ticket_id"]
+    lab.start(tid)
+    v = lab.state()["tickets"][0]
+    assert v["state"] == "open" and "boom" in v["last_error"]
+
+
+def test_reset_keeps_timer_and_hints(lab):
+    lab.new_shift(6, random.Random(0))
+    tid = lab.state()["tickets"][0]["ticket_id"]
+    lab.start(tid)
+    lab.hint(tid)
+    ready_before = lab._ticket(tid)["ready_at"]
+    lab.reset(tid)
+    row = lab._ticket(tid)
+    assert row["state"] == "in_progress" and row["ready_at"] == ready_before and row["hints_revealed"] == 1
+    assert ("teardown-keep", row["scenario_id"]) in lab.dep.calls
+
+
+def test_no_repeat_within_recent_shifts(lab):
+    first = {t["scenario_id"] for t in (lab.new_shift(6, random.Random(0)) and lab.state()["tickets"])}
+    second = {t["scenario_id"] for t in (lab.new_shift(6, random.Random(1)) and lab.state()["tickets"])}
+    assert not first & second  # 12 scenarios, 6 per shift: the second shift must avoid the first
+
+
+def test_investigate_requires_answer(lab):
+    lab.new_shift(6, random.Random(0))
+    inv = next((t for t in lab.state()["tickets"] if t["type"] == "investigate"), None)
+    if inv is None:
+        pytest.skip("no investigate ticket in this shift")
+    lab.start(inv["ticket_id"])
+    with pytest.raises(LabError):
+        lab.resolve(inv["ticket_id"], "")
+
+
+def test_resolve_ref_by_scenario_id(lab):
+    lab.new_shift(6, random.Random(0))
+    t = lab.state()["tickets"][0]
+    assert lab.resolve_ref(t["scenario_id"]) == t["ticket_id"]
+    assert lab.resolve_ref(str(t["ticket_id"])) == t["ticket_id"]
+
+
+# ---------------------------------------------------------------------------- HTTP API
+def test_api_roundtrip(lab):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(lab)) as c:
+        assert c.get("/api/state").json()["shift"] is None
+        assert c.post("/api/shifts", json={"size": 6}).status_code == 200
+        st = c.get("/api/state").json()
+        t = next(x for x in st["tickets"] if x["type"] != "investigate")
+        # Hidden material is not served before the ticket ends.
+        assert "solution" not in t and "checks" not in t and t["hints"] == []
+        assert c.post(f"/api/tickets/{t['scenario_id']}/start").json() == {"ok": True}
+        assert c.get(f"/api/tickets/{t['ticket_id']}/kubeconfig").text.startswith("apiVersion")
+        r = c.post(f"/api/tickets/{t['ticket_id']}/resolve", json={})
+        assert r.status_code == 200 and r.json()["passed"] is False
+        assert c.post("/api/tickets/9999/start").status_code == 404
+        q = c.post(f"/api/tickets/{t['ticket_id']}/quit").json()
+        assert q["explanation"] == "explained"
+        assert c.post(f"/api/tickets/{t['ticket_id']}/quit").status_code == 409
+        assert c.get("/").status_code == 200  # dashboard is served

@@ -1,0 +1,61 @@
+id: trb-0007
+title: frontend can't reach api after policy rollout
+type: troubleshoot
+severity: critical
+difficulty: 2
+domains: [cka:services-networking, ckad:services-networking, cks:cluster-setup]
+par_seconds: 420
+images: [nginx:1.27, busybox:1.36]
+description: |
+  Security rolled out NetworkPolicies in this namespace this morning. Since then the `frontend`
+  pod times out calling `http://api`.
+
+  Policy intent: **only frontend pods** may reach `api` on port 80; everything else stays denied.
+  Restore frontend → api without loosening that intent and without relabelling pods.
+setup:
+  steps:
+    - apply: setup/app.yaml
+    - wait: deployment/api --for=condition=Available
+    - wait: pod/frontend --for=condition=Ready
+    - wait: pod/intruder --for=condition=Ready
+checks:
+  - name: frontend reaches http://api
+    run: |
+      kubectl -n "$NS" exec frontend -- wget -qO- -T 3 http://api | grep -q 'Welcome to nginx'
+  - name: intruder is still blocked from api
+    kind: guard
+    run: |
+      ! kubectl -n "$NS" exec intruder -- wget -qO- -T 3 http://api >/dev/null 2>&1
+  - name: default-deny policy is still in place
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get netpol default-deny -o jsonpath='{.spec.podSelector}|{.spec.policyTypes[*]}')" = '{}|Ingress' ]
+  - name: Pod labels are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get pod frontend -o jsonpath='{.metadata.labels}')" = '{"tier":"web"}' ] &&
+      [ "$(kubectl -n "$NS" get pod intruder -o jsonpath='{.metadata.labels}')" = '{"tier":"batch"}' ]
+hints:
+  - tier: 1
+    text: "`kubectl describe netpol` shows which pods each policy selects and allows."
+  - tier: 2
+    text: Compare the `from` selector in allow-frontend with the labels on the frontend pod (`kubectl get pod --show-labels`).
+  - tier: 3
+    text: allow-frontend allows `role=frontend`, but the frontend pod is labelled `tier=web`. Fix the policy's from.podSelector.
+solution:
+  explanation: |
+    `default-deny` blocks all ingress in the namespace. `allow-frontend` should re-open api to
+    frontend, but its `from` selector matches `role: frontend`, and no pod has that label.
+    The frontend pod is labelled `tier: web`. Fix the selector in the policy, not the pod.
+  commands:
+    - kubectl -n t-trb-0007 patch netpol allow-frontend --type json -p '[{"op":"replace","path":"/spec/ingress/0/from/0/podSelector/matchLabels","value":{"tier":"web"}}]'
+shortcuts:
+  - kubectl -n "$NS" delete netpol default-deny
+  - kubectl -n "$NS" label pod frontend role=frontend
+  - kubectl -n "$NS" patch netpol allow-frontend --type json -p '[{"op":"replace","path":"/spec/ingress/0/from/0/podSelector","value":{}}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 53.6

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>K8s Ticket Lab</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">⎈</span>
+      <span>K8s Ticket Lab</span>
+    </div>
+    <div class="shift-stats" id="shift-stats"></div>
+    <div class="shift-actions">
+      <label for="shift-size" class="muted">Tickets</label>
+      <select id="shift-size"></select>
+      <button id="new-shift" class="btn">New shift</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="queue" aria-label="Ticket queue">
+      <div class="queue-head">
+        <h2>Queue</h2>
+        <span class="muted" id="active-count"></span>
+      </div>
+      <ol id="tickets" class="tickets"></ol>
+      <div id="empty-queue" class="empty" hidden>
+        <p>No shift yet.</p>
+        <p class="muted">Pick a size and press <b>New shift</b> to generate a queue.</p>
+        <p class="muted" id="pool-size"></p>
+      </div>
+    </section>
+
+    <section class="detail" id="detail" aria-live="polite">
+      <div class="empty">
+        <p>Select a ticket.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

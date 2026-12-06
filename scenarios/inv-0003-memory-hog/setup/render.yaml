@@ -1,0 +1,49 @@
+# render-3 holds ~60MB; render-1 *requests* the most memory but uses little (a decoy for
+# anyone reading specs instead of usage).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: render-1
+  labels: {app: render}
+spec:
+  containers:
+    - name: render
+      image: busybox:1.36
+      command: [sleep, "86400"]
+      resources: {requests: {memory: 128Mi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: render-2
+  labels: {app: render}
+spec:
+  containers:
+    - name: render
+      image: busybox:1.36
+      command: [sh, -c, "buf=$(head -c 8000000 /dev/zero | tr '\\0' r); sleep 86400"]
+      resources: {requests: {memory: 16Mi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: render-3
+  labels: {app: render}
+spec:
+  containers:
+    - name: render
+      image: busybox:1.36
+      command: [sh, -c, "buf=$(head -c 60000000 /dev/zero | tr '\\0' r); sleep 86400"]
+      resources: {requests: {memory: 16Mi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: render-4
+  labels: {app: render}
+spec:
+  containers:
+    - name: render
+      image: busybox:1.36
+      command: [sh, -c, "buf=$(head -c 2000000 /dev/zero | tr '\\0' r); sleep 86400"]
+      resources: {requests: {memory: 16Mi}}

@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indexer
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: indexer}
+  template:
+    metadata:
+      labels: {app: indexer}
+    spec:
+      containers:
+        - name: indexer
+          image: busybox:1.36
+          # Holding 40MB in a shell variable stands in for loading an index into memory.
+          command: [sh, -c, "echo loading index; idx=$(head -c 30000000 /dev/zero | tr '\\0' x); echo index loaded ${#idx} bytes; unset idx; sleep 86400"]
+          readinessProbe:
+            exec: {command: [sh, -c, "true"]}
+          resources:
+            requests: {memory: 16Mi}
+            limits: {memory: 24Mi}

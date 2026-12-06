@@ -1,0 +1,66 @@
+id: chg-0005
+title: Pin session-cache to the cache node
+type: change
+severity: medium
+difficulty: 2
+domains: [cka:workloads-scheduling, ckad:application-design]
+par_seconds: 540
+images: [busybox:1.36]
+player_access:
+  cluster:
+    - apiGroups: [""]
+      resources: [nodes]
+      resourceNames: [ktl-agent2]
+      verbs: [patch, update]
+description: |
+  `ktl-agent2` got a faster disk, so `session-cache` should run only there.
+
+  1. Label node **`ktl-agent2`** with **`cache-tier=t-chg-0005`**.
+  2. Give `session-cache` a **required** node affinity rule on that label (not a nodeSelector),
+     so all 3 replicas land on ktl-agent2.
+teardown:
+  steps:
+    - run: teardown/unlabel-nodes.sh
+setup:
+  steps:
+    - apply: setup/session-cache.yaml
+    - wait: deployment/session-cache --for=condition=Available
+checks:
+  - name: ktl-agent2 is labelled cache-tier=t-chg-0005
+    run: |
+      kubectl get node ktl-agent2 -o jsonpath='{.metadata.labels.cache-tier}' | grep -qx t-chg-0005
+  - name: session-cache requires node affinity on cache-tier
+    run: |
+      kubectl -n "$NS" get deploy session-cache -o jsonpath='{.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[*].matchExpressions[*].key}' | grep -qw cache-tier
+  - name: All 3 session-cache replicas run on ktl-agent2
+    run: |
+      kubectl -n "$NS" rollout status deploy/session-cache --timeout=45s &&
+      [ "$(kubectl -n "$NS" get pods -l app=session-cache --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.nodeName}' | tr ' ' '\n' | sort | uniq -c | awk '{print $1, $2}')" = "3 ktl-agent2" ]
+  - name: No other node carries the cache-tier label
+    kind: guard
+    run: |
+      [ "$(kubectl get nodes -l cache-tier -o name)" = node/ktl-agent2 ]
+hints:
+  - tier: 1
+    text: "`kubectl label node` adds a label; node affinity lives under `spec.template.spec.affinity`."
+  - tier: 2
+    text: Use `requiredDuringSchedulingIgnoredDuringExecution` with a matchExpressions term (key cache-tier, operator In).
+  - tier: 3
+    text: Changing the pod template rolls out new pods; existing pods on other nodes are replaced, which is how they move.
+solution:
+  explanation: |
+    Label the node, then add a required node affinity term to the pod template. Required
+    affinity only affects scheduling ("IgnoredDuringExecution"), so pods move because the
+    template change triggers a rollout that reschedules all replicas onto matching nodes.
+  commands:
+    - kubectl label node ktl-agent2 cache-tier=t-chg-0005 --overwrite
+  apply: solution/session-cache.yaml
+shortcuts:
+  - kubectl label node ktl-agent2 cache-tier=t-chg-0005 --overwrite && kubectl -n "$NS" patch deploy session-cache -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"ktl-agent2"}}}}}'
+  - kubectl label node ktl-agent2 cache-tier=t-chg-0005 --overwrite && kubectl -n "$NS" apply -f "$SCENARIO_DIR/solution/session-cache.yaml" && kubectl label node ktl-agent1 cache-tier=t-chg-0005 --overwrite
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 69.9

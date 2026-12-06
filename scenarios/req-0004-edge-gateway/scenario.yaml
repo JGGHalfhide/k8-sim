@@ -1,0 +1,81 @@
+id: req-0004
+title: Publish the API through the Gateway API
+type: request
+severity: medium
+difficulty: 3
+domains: [cka:services-networking]
+par_seconds: 720
+images: [busybox:1.36]
+description: |
+  The platform is moving from Ingress to the **Gateway API**. GatewayClass `traefik` is
+  installed; Traefik's HTTP entrypoint listens on **port 8000**, so Gateway listeners must use it.
+
+  1. Create Gateway `edge` (class `traefik`) with one HTTP listener named `http` on port 8000.
+  2. Create HTTPRoute `api-route` attached to `edge` for hostname `api.t-req-0004.lab`:
+     - path prefix `/v2` → Service `api-v2` port 80
+     - everything else → Service `api-v1` port 80
+
+  Test from the `client` pod: `wget -qO- --header "Host: api.t-req-0004.lab" http://traefik.kube-system/v2`
+setup:
+  steps:
+    - apply: setup/api.yaml
+    - wait: deployment/api-v1 --for=condition=Available
+    - wait: deployment/api-v2 --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: Gateway edge is accepted and programmed
+    run: |
+      kubectl -n "$NS" get gateway edge -o jsonpath='{.spec.gatewayClassName} {.status.conditions[?(@.type=="Programmed")].status}' | grep -qx 'traefik True'
+  - name: HTTPRoute api-route is accepted by edge
+    run: |
+      kubectl -n "$NS" get httproute api-route -o jsonpath='{.status.parents[*].conditions[?(@.type=="Accepted")].status}' | grep -q True
+  - name: /v2 reaches api-v2
+    run: |
+      for i in 1 2 3 4 5; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 --header "Host: api.$NS.lab" http://traefik.kube-system/v2/ 2>/dev/null | grep -qx 'api v2' && exit 0
+        sleep 2
+      done; exit 1
+  - name: / reaches api-v1
+    run: |
+      for i in 1 2 3 4 5; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 --header "Host: api.$NS.lab" http://traefik.kube-system/ 2>/dev/null | grep -qx 'api v1' && exit 0
+        sleep 2
+      done; exit 1
+  - name: api-v1 and api-v2 Services are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get svc api-v1 api-v2 -o jsonpath='{.items[*].spec.selector.version}')" = "v1 v2" ]
+hints:
+  - tier: 1
+    text: A Gateway declares listeners; an HTTPRoute attaches to it through `spec.parentRefs`.
+  - tier: 2
+    text: "If the Gateway isn't Programmed, check its listener port: Traefik only serves Gateway listeners on its entrypoint port, 8000."
+  - tier: 3
+    text: HTTPRoute rules are matched most-specific first; give one rule a PathPrefix match on /v2 and one with no match (defaults to prefix /).
+solution:
+  explanation: |
+    The Gateway binds a listener to the controller (Traefik maps listener port 8000 to its `web`
+    entrypoint). The HTTPRoute attaches through `parentRefs` and lists two rules. The more
+    specific `/v2` prefix wins for /v2 requests, and the catch-all sends everything else to v1.
+  apply: solution/gateway.yaml
+shortcuts:
+  - |
+    kubectl -n "$NS" apply -f - <<'Y'
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata: {name: api}
+    spec:
+      ingressClassName: traefik
+      rules:
+        - host: api.t-req-0004.lab
+          http:
+            paths:
+              - {path: /v2, pathType: Prefix, backend: {service: {name: api-v2, port: {number: 80}}}}
+              - {path: /, pathType: Prefix, backend: {service: {name: api-v1, port: {number: 80}}}}
+    Y
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 43.3

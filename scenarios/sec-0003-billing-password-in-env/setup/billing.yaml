@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: billing}
+  template:
+    metadata:
+      labels: {app: billing}
+    spec:
+      containers:
+        - name: billing
+          image: busybox:1.36
+          command: [sh, -c, 'test -n "$DB_PASSWORD" || exit 1; echo connected as billing; sleep 86400']
+          env:
+            - name: DB_PASSWORD
+              value: tr0ub4dor-billing-7   # practice value, not a real credential
+            - name: DB_HOST
+              value: billing-db.internal

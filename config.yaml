@@ -1,0 +1,44 @@
+# K8s Ticket Lab configuration. Paths under `data_dir` are resolved relative to it;
+# other relative paths are resolved relative to this file.
+
+data_dir: ~/.local/share/k8s-ticket-lab   # SQLite DB, kubeconfigs, ssh key: never in the repo
+scenarios_dir: scenarios
+
+server:
+  host: 127.0.0.1
+  port: 8080
+
+cluster:
+  admin_kubeconfig: admin.kubeconfig      # in data_dir; written by cluster/vm/provision.sh
+  # Image pre-pull before setup: "ssh" runs `k3s crictl pull` on every node; "none" skips it.
+  prepull: ssh
+  ssh_user: ktl
+  ssh_key: ssh/id_ed25519                 # in data_dir
+  nodes: [192.168.122.201, 192.168.122.202, 192.168.122.203]
+  setup_timeout_seconds: 300              # whole setup phase
+  step_timeout_seconds: 180               # one setup step / run script
+  check_timeout_seconds: 60               # one check script
+  namespace_prefix: "t-"
+  system_namespace: ktl-system            # holds per-ticket player ServiceAccounts
+  player_token_hours: 24
+
+scoring:
+  base_points: {1: 10, 2: 20, 3: 40}
+  severity_multiplier: {low: 1.0, medium: 1.25, high: 1.5, critical: 2.0}
+  par_bonus: 0.20
+  hint_penalty: 0.15          # per revealed tier
+  max_hint_penalty: 0.45
+  floor: 0.25                 # of the ticket's points
+  failed_check_reveals_hint: true
+
+queue:
+  default_size: 7
+  min_size: 5
+  max_size: 10
+  required_types_when_at_least: 6
+  required_types: [request, troubleshoot, security]
+  require_difficulty_1: true
+  max_difficulty_3: 2
+  no_repeat_shifts: 3
+  max_active: 2
+  include_unvalidated: false  # dev only: allow scenarios without validation.validated

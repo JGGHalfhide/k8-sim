@@ -1,0 +1,56 @@
+id: chg-0003
+title: Right-size the search service
+type: change
+severity: low
+difficulty: 1
+domains: [ckad:configuration, cka:workloads-scheduling]
+par_seconds: 300
+images: [nginx:1.27]
+description: |
+  Capacity planning finished for `search`. Apply it to the `search` container:
+
+  - requests: **cpu 100m, memory 128Mi**
+  - limits: **cpu 500m, memory 256Mi**
+
+  Also make rollouts zero-downtime: **maxUnavailable 0**, **maxSurge 1**. All 3 replicas must
+  stay ready.
+setup:
+  steps:
+    - apply: setup/search.yaml
+    - wait: deployment/search --for=condition=Available
+checks:
+  - name: search requests 100m CPU / 128Mi and is limited to 500m / 256Mi
+    run: |
+      [ "$(kubectl -n "$NS" get deploy search -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu} {.spec.template.spec.containers[0].resources.requests.memory} {.spec.template.spec.containers[0].resources.limits.cpu} {.spec.template.spec.containers[0].resources.limits.memory}')" = "100m 128Mi 500m 256Mi" ]
+  - name: Rolling updates use maxUnavailable 0 and maxSurge 1
+    run: |
+      [ "$(kubectl -n "$NS" get deploy search -o jsonpath='{.spec.strategy.type} {.spec.strategy.rollingUpdate.maxUnavailable} {.spec.strategy.rollingUpdate.maxSurge}')" = "RollingUpdate 0 1" ]
+  - name: search has 3 ready, up-to-date replicas
+    kind: guard
+    run: |
+      kubectl -n "$NS" rollout status deploy/search --timeout=45s &&
+      [ "$(kubectl -n "$NS" get deploy search -o jsonpath='{.status.readyReplicas} {.status.updatedReplicas}')" = "3 3" ]
+hints:
+  - tier: 1
+    text: "`kubectl set resources` edits requests and limits in one command."
+  - tier: 2
+    text: The rollout strategy lives at `spec.strategy.rollingUpdate` on the Deployment, not the pod template.
+  - tier: 3
+    text: "`kubectl set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi` and `kubectl patch deploy search -p '{\"spec\":{\"strategy\":{\"rollingUpdate\":{\"maxUnavailable\":0,\"maxSurge\":1}}}}'`"
+solution:
+  explanation: |
+    Requests drive scheduling and HPA math; limits cap usage (CPU is throttled, memory is
+    OOMKilled). `maxUnavailable: 0` with `maxSurge: 1` makes a rollout add one new pod before
+    removing an old one, so capacity never drops.
+  commands:
+    - kubectl -n t-chg-0003 patch deploy search -p '{"spec":{"strategy":{"rollingUpdate":{"maxUnavailable":0,"maxSurge":1}}}}'
+    - kubectl -n t-chg-0003 set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi
+shortcuts:
+  - kubectl -n "$NS" set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi
+  - kubectl -n "$NS" patch deploy search -p '{"spec":{"strategy":{"rollingUpdate":{"maxUnavailable":0,"maxSurge":1}}}}' && kubectl -n "$NS" set resources deploy/search --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi && kubectl -n "$NS" scale deploy/search --replicas=1
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 35.4

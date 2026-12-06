@@ -1,0 +1,59 @@
+id: req-0002
+title: Expose inventory inside and outside the cluster
+type: request
+severity: medium
+difficulty: 1
+domains: [ckad:services-networking, cka:services-networking]
+par_seconds: 300
+images: [nginx:1.27, busybox:1.36]
+description: |
+  The `inventory` Deployment (nginx on container port 80) needs two Services:
+
+  1. `inventory`: **ClusterIP**, port **8080**, forwarding to the pods' port 80.
+  2. `inventory-ext`: **NodePort**, port 80, with nodePort **30081** so the warehouse
+     scanners can reach it on any node's IP.
+setup:
+  steps:
+    - apply: setup/inventory.yaml
+    - wait: deployment/inventory --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: inventory is a ClusterIP Service on port 8080
+    run: |
+      [ "$(kubectl -n "$NS" get svc inventory -o jsonpath='{.spec.type} {.spec.ports[0].port}')" = "ClusterIP 8080" ]
+  - name: client gets nginx from http://inventory:8080
+    run: |
+      kubectl -n "$NS" exec client -- wget -qO- -T 3 http://inventory:8080 | grep -q 'Welcome to nginx'
+  - name: inventory-ext is a NodePort Service on 30081
+    run: |
+      [ "$(kubectl -n "$NS" get svc inventory-ext -o jsonpath='{.spec.type} {.spec.ports[0].nodePort}')" = "NodePort 30081" ]
+  - name: inventory answers on a node IP at port 30081
+    run: |
+      ip=$(kubectl get node ktl-agent1 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+      kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$ip:30081" | grep -q 'Welcome to nginx'
+  - name: inventory Deployment still has 2 ready replicas
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy inventory -o jsonpath='{.status.readyReplicas}')" = 2 ]
+hints:
+  - tier: 1
+    text: "`kubectl expose` creates a Service from a Deployment's selector."
+  - tier: 2
+    text: A Service's `port` is what clients call; `targetPort` is the container port it forwards to.
+  - tier: 3
+    text: "`kubectl expose deploy inventory --port=8080 --target-port=80`, then a NodePort Service whose port sets `nodePort: 30081` (kubectl create service nodeport accepts --node-port)."
+solution:
+  explanation: |
+    Expose the Deployment twice: a ClusterIP Service mapping 8080 → 80, and a NodePort Service
+    mapping 80 → 80 with the fixed nodePort 30081. kube-proxy opens a NodePort on every node,
+    so any node IP works.
+  apply: solution/services.yaml
+shortcuts:
+  - kubectl -n "$NS" expose deploy inventory --name inventory --port=8080 --target-port=8080
+  - kubectl -n "$NS" expose deploy inventory --name inventory --port=8080 --target-port=80 --type=NodePort
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 41.8

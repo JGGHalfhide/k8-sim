@@ -1,0 +1,51 @@
+id: trb-0001
+title: checkout-api is crash looping
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [cka:troubleshooting, ckad:configuration]
+par_seconds: 300
+images: [busybox:1.36]
+description: |
+  **Alert:** `checkout-api` is in CrashLoopBackOff and orders are failing.
+
+  Restore the Deployment to **2 healthy replicas** without changing its image.
+setup:
+  steps:
+    - apply: setup/checkout.yaml
+    - run: setup/wait-for-restarts.sh
+checks:
+  - name: checkout-api has 2 ready replicas
+    run: |
+      kubectl -n "$NS" get deploy checkout-api -o jsonpath='{.status.readyReplicas}' | grep -qx 2
+  - name: DB_HOST has a value inside the running pods
+    run: |
+      kubectl -n "$NS" exec deploy/checkout-api -- sh -c 'test -n "$DB_HOST"'
+  - name: checkout-api still runs busybox:1.36
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy checkout-api -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -qx busybox:1.36
+hints:
+  - tier: 1
+    text: Read the container logs for the reason it exits (`kubectl logs --previous`).
+  - tier: 2
+    text: Compare the environment variable the container needs with what the ConfigMap defines.
+  - tier: 3
+    text: The Deployment reads key DB_HOST from checkout-config; the ConfigMap defines DB_HOSTNAME.
+solution:
+  explanation: |
+    The env var references a missing *optional* key, so the container starts without
+    `DB_HOST` and exits. Add `DB_HOST` to the ConfigMap, then restart the Deployment so
+    new pods read it (env vars are only resolved at container start).
+  commands:
+    - kubectl -n t-trb-0001 patch configmap checkout-config --type merge -p '{"data":{"DB_HOST":"db.internal"}}'
+    - kubectl -n t-trb-0001 rollout restart deploy/checkout-api
+shortcuts:
+  - kubectl -n "$NS" delete deploy checkout-api
+  - kubectl -n "$NS" set env deploy/checkout-api DB_HOST- && kubectl -n "$NS" set image deploy/checkout-api api=nginx:1.27
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 43.4

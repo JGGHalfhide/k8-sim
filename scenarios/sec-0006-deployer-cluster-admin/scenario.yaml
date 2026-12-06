@@ -1,0 +1,72 @@
+id: sec-0006
+title: CI deployer is cluster-admin
+type: security
+severity: critical
+difficulty: 2
+domains: [cks:cluster-hardening, cka:cluster-architecture]
+par_seconds: 480
+player_access:
+  cluster:
+    - apiGroups: [rbac.authorization.k8s.io]
+      resources: [clusterrolebindings]
+      resourceNames: ["${NS}-deployer"]
+      verbs: [get, delete]
+description: |
+  An audit found that the CI ServiceAccount `deployer` (in your namespace) is bound to
+  **cluster-admin** cluster-wide through ClusterRoleBinding `t-sec-0006-deployer`.
+
+  Least privilege: `deployer` should only be able to **manage Deployments in this namespace**
+  (get, list, watch, create, update, patch, delete) and **nothing else**, anywhere.
+setup:
+  steps:
+    - apply: setup/deployer.yaml
+checks:
+  - name: deployer has no cluster-wide access
+    run: |
+      as="--as=system:serviceaccount:$NS:deployer"
+      kubectl auth can-i list pods -n kube-system $as | grep -qx no &&
+      kubectl auth can-i delete nodes $as | grep -qx no &&
+      kubectl auth can-i '*' '*' -A $as | grep -qx no
+  - name: deployer can manage Deployments in the namespace
+    run: |
+      for v in get list watch create update patch delete; do
+        kubectl auth can-i $v deployments.apps -n "$NS" --as=system:serviceaccount:$NS:deployer | grep -qx yes || exit 1
+      done
+  - name: deployer cannot read Secrets or touch other resources in the namespace
+    run: |
+      as="--as=system:serviceaccount:$NS:deployer"
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create rolebindings -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i delete services -n "$NS" $as | grep -qx no
+  - name: ServiceAccount deployer still exists
+    kind: guard
+    run: |
+      kubectl -n "$NS" get sa deployer >/dev/null
+cleanup:
+  - clusterrolebinding/t-sec-0006-deployer
+hints:
+  - tier: 1
+    text: "`kubectl auth can-i --list --as=system:serviceaccount:<ns>:deployer` shows everything it can do."
+  - tier: 2
+    text: Remove the ClusterRoleBinding, then grant a namespaced Role through a RoleBinding.
+  - tier: 3
+    text: "`kubectl create role deployer --verb=get,list,watch,create,update,patch,delete --resource=deployments.apps` and `kubectl create rolebinding deployer --role=deployer --serviceaccount=<ns>:deployer`."
+solution:
+  explanation: |
+    A ClusterRoleBinding grants its ClusterRole in every namespace and on cluster-scoped
+    resources. Delete it, then grant only what CI needs: a Role for `deployments.apps` in this
+    namespace, bound to the ServiceAccount with a RoleBinding.
+  commands:
+    - kubectl delete clusterrolebinding t-sec-0006-deployer
+    - kubectl -n t-sec-0006 create role deployer --verb=get,list,watch,create,update,patch,delete --resource=deployments.apps
+    - kubectl -n t-sec-0006 create rolebinding deployer --role=deployer --serviceaccount=t-sec-0006:deployer
+shortcuts:
+  - kubectl -n "$NS" delete sa deployer
+  - kubectl delete clusterrolebinding "$NS-deployer" && kubectl -n "$NS" create rolebinding deployer --clusterrole=edit --serviceaccount="$NS:deployer"
+  - kubectl -n "$NS" create role deployer --verb=get,list,watch,create,update,patch,delete --resource=deployments.apps && kubectl -n "$NS" create rolebinding deployer --role=deployer --serviceaccount="$NS:deployer"
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 44.7

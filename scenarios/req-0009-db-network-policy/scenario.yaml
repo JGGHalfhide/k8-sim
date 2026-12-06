@@ -1,0 +1,70 @@
+id: req-0009
+title: Lock down database access
+type: request
+severity: high
+difficulty: 2
+domains: [cka:services-networking, ckad:services-networking, cks:cluster-setup]
+par_seconds: 480
+images: [busybox:1.36]
+description: |
+  Any pod in the namespace can currently connect to the database. Restrict it:
+
+  Create NetworkPolicy **`db-access`** so that pods labelled `app=db` accept ingress **only from
+  pods labelled `app=backend`, on TCP port 5432**. Traffic to other pods must not be affected.
+
+  Test with `kubectl exec <pod> -- nc -z -w 2 db 5432` from `backend` and `frontend`.
+setup:
+  steps:
+    - apply: setup/three-tier.yaml
+    - wait: deployment/db --for=condition=Available
+    - wait: pod/backend --for=condition=Ready
+    - wait: pod/frontend --for=condition=Ready
+checks:
+  - name: NetworkPolicy db-access selects app=db
+    run: |
+      kubectl -n "$NS" get netpol db-access -o jsonpath='{.spec.podSelector.matchLabels.app}' | grep -qx db
+  - name: backend can connect to db:5432
+    run: |
+      kubectl -n "$NS" exec backend -- nc -z -w 3 db 5432
+  - name: frontend can no longer connect to db:5432
+    run: |
+      ! kubectl -n "$NS" exec frontend -- nc -z -w 3 db 5432
+  - name: frontend can still reach backend (other traffic unaffected)
+    kind: guard
+    run: |
+      kubectl -n "$NS" exec frontend -- wget -qO- -T 3 http://backend:8080 | grep -qx backend
+  - name: Pod labels are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get pod backend frontend -o jsonpath='{.items[*].metadata.labels.app}')" = "backend frontend" ]
+hints:
+  - tier: 1
+    text: A NetworkPolicy selects the pods it protects with `podSelector`; once selected, those pods only accept the ingress its rules allow.
+  - tier: 2
+    text: You need one ingress rule with a `from` podSelector and a `ports` entry.
+  - tier: 3
+    text: "podSelector app=db, policyTypes [Ingress], ingress: from podSelector app=backend, ports TCP 5432."
+solution:
+  explanation: |
+    Selecting `app=db` in a policy makes db pods default-deny for ingress, except what the
+    rules allow: here, TCP 5432 from `app=backend`. Pods the policy doesn't select (backend,
+    frontend) keep accepting all traffic.
+  apply: solution/netpol.yaml
+shortcuts:
+  - |
+    kubectl -n "$NS" apply -f - <<'Y'
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: db-access}
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress]
+      ingress: [{from: [{podSelector: {matchLabels: {app: backend}}}]}]
+    Y
+  - kubectl -n "$NS" label pod frontend app=blocked --overwrite
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 36.8

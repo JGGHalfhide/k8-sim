@@ -1,0 +1,63 @@
+id: sec-0004
+title: metrics-agent carries an API token it never uses
+type: security
+severity: medium
+difficulty: 2
+domains: [cks:cluster-hardening, ckad:security]
+par_seconds: 420
+images: [busybox:1.36]
+description: |
+  `metrics-agent` runs under the namespace's `default` ServiceAccount and has an API token
+  mounted, although it never talks to the Kubernetes API.
+
+  1. Create ServiceAccount **`metrics-agent`** that does **not** automount API tokens.
+  2. Run the Deployment under that ServiceAccount.
+  3. No token may be mounted in the running pods.
+setup:
+  steps:
+    - apply: setup/agent.yaml
+    - wait: deployment/metrics-agent --for=condition=Available
+checks:
+  - name: ServiceAccount metrics-agent disables token automount
+    run: |
+      kubectl -n "$NS" get sa metrics-agent -o jsonpath='{.automountServiceAccountToken}' | grep -qx false
+  - name: metrics-agent runs as ServiceAccount metrics-agent
+    run: |
+      kubectl -n "$NS" get deploy metrics-agent -o jsonpath='{.spec.template.spec.serviceAccountName}' | grep -qx metrics-agent
+  - name: No API token is mounted in the running pod
+    run: |
+      kubectl -n "$NS" rollout status deploy/metrics-agent --timeout=45s &&
+      kubectl -n "$NS" exec deploy/metrics-agent -- sh -c '! test -e /var/run/secrets/kubernetes.io/serviceaccount/token'
+  - name: metrics-agent is running
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy metrics-agent -o jsonpath='{.status.readyReplicas}')" = 1 ]
+  - name: The default ServiceAccount is unchanged
+    kind: guard
+    run: |
+      [ -z "$(kubectl -n "$NS" get sa default -o jsonpath='{.automountServiceAccountToken}')" ]
+hints:
+  - tier: 1
+    text: ServiceAccounts and pod specs both have an `automountServiceAccountToken` field.
+  - tier: 2
+    text: Set `automountServiceAccountToken false` on the new ServiceAccount, then set the Deployment's `serviceAccountName`.
+  - tier: 3
+    text: "`kubectl create sa metrics-agent`, `kubectl patch sa metrics-agent -p '{\"automountServiceAccountToken\":false}'`, `kubectl set serviceaccount deploy/metrics-agent metrics-agent`."
+solution:
+  explanation: |
+    A dedicated ServiceAccount per workload limits blast radius. With
+    `automountServiceAccountToken: false`, pods using it get no projected token unless their
+    spec opts back in. Switching `serviceAccountName` rolls out new pods without the token.
+  commands:
+    - kubectl -n t-sec-0004 create sa metrics-agent
+    - kubectl -n t-sec-0004 patch sa metrics-agent -p '{"automountServiceAccountToken":false}'
+    - kubectl -n t-sec-0004 set serviceaccount deploy/metrics-agent metrics-agent
+shortcuts:
+  - kubectl -n "$NS" patch sa default -p '{"automountServiceAccountToken":false}' && kubectl -n "$NS" rollout restart deploy/metrics-agent
+  - kubectl -n "$NS" create sa metrics-agent && kubectl -n "$NS" set serviceaccount deploy/metrics-agent metrics-agent
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 34.6

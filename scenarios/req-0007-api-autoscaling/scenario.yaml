@@ -1,0 +1,56 @@
+id: req-0007
+title: Autoscale the pricing API
+type: request
+severity: medium
+difficulty: 2
+domains: [cka:workloads-scheduling, ckad:configuration]
+par_seconds: 540
+images: [nginx:1.27]
+description: |
+  `pricing` gets traffic spikes at the top of every hour. Make it scale on CPU:
+
+  - HorizontalPodAutoscaler `pricing` (autoscaling/v2) targeting Deployment `pricing`
+  - **min 2, max 6** replicas, target **60%** average CPU utilization
+
+  The HPA must actually be able to compute utilization (its `ScalingActive` condition is True).
+  metrics-server is installed in the cluster.
+setup:
+  steps:
+    - apply: setup/pricing.yaml
+    - wait: deployment/pricing --for=condition=Available
+checks:
+  - name: HPA pricing targets Deployment pricing, 2-6 replicas, 60% CPU
+    run: |
+      [ "$(kubectl -n "$NS" get hpa pricing -o jsonpath='{.spec.scaleTargetRef.kind}/{.spec.scaleTargetRef.name} {.spec.minReplicas} {.spec.maxReplicas} {.spec.metrics[0].resource.name} {.spec.metrics[0].resource.target.averageUtilization}')" = "Deployment/pricing 2 6 cpu 60" ]
+  - name: HPA pricing can compute CPU utilization (ScalingActive)
+    run: |
+      kubectl -n "$NS" get hpa pricing -o jsonpath='{.status.conditions[?(@.type=="ScalingActive")].status}' | grep -qx True
+  - name: pricing has at least 2 ready replicas
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy pricing -o jsonpath='{.status.readyReplicas}')" -ge 2 ]
+hints:
+  - tier: 1
+    text: "`kubectl describe hpa pricing` reports why it cannot compute a metric."
+  - tier: 2
+    text: CPU utilization is a percentage of the pods' CPU *request*. No request, no utilization.
+  - tier: 3
+    text: "`kubectl set resources deploy/pricing --requests=cpu=50m`, then `kubectl autoscale deploy pricing --min=2 --max=6 --cpu=60%`; metrics appear within a minute."
+solution:
+  explanation: |
+    Utilization-based autoscaling divides observed CPU by the containers' CPU **requests**.
+    `pricing` has no requests, so the HPA reports `FailedGetResourceMetric` and
+    `ScalingActive=False`. Add a CPU request, then create the HPA. Once metrics-server
+    reports (about a minute), ScalingActive turns True.
+  commands:
+    - kubectl -n t-req-0007 set resources deploy/pricing --requests=cpu=50m,memory=32Mi
+    - kubectl -n t-req-0007 autoscale deploy pricing --min=2 --max=6 --cpu=60%
+shortcuts:
+  - kubectl -n "$NS" autoscale deploy pricing --min=2 --max=6 --cpu=60%
+  - kubectl -n "$NS" set resources deploy/pricing --requests=cpu=50m && kubectl -n "$NS" autoscale deploy pricing --min=2 --max=6 --cpu=80%
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 65.1

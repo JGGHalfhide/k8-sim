@@ -1,0 +1,50 @@
+id: inv-0005
+title: What's the vendor API token?
+type: investigate
+severity: low
+difficulty: 1
+domains: [ckad:configuration, ckad:security]
+par_seconds: 180
+description: |
+  The vendor's support desk needs to confirm which API token we're using. It's stored in
+  Secret `vendor-api`, key `token`.
+
+  Enter the token's **plain-text value**.
+setup:
+  steps:
+    - run: setup/make-secret.sh
+answer:
+  prompt: Token
+checks:
+  - name: The submitted value is the decoded token
+    run: |
+      expected=$(kubectl -n "$NS" get secret vendor-api -o jsonpath='{.data.token}' | base64 -d)
+      [ -n "$expected" ] && [ "$ANSWER" = "$expected" ]
+  - name: Secret vendor-api is unchanged
+    kind: guard
+    run: |
+      kubectl -n "$NS" get secret vendor-api -o jsonpath='{.metadata.labels.ktl\.lab/fixture}' | grep -qx original
+hints:
+  - tier: 1
+    text: Secret values are stored base64-encoded, not encrypted.
+  - tier: 2
+    text: "`kubectl get secret vendor-api -o jsonpath='{.data.token}'` prints the encoded value."
+  - tier: 3
+    text: Pipe that through `base64 -d`.
+solution:
+  explanation: |
+    `data` values in a Secret are base64-encoded. Anyone allowed to `get` the Secret can decode
+    them, which is why read access to Secrets must be tightly scoped.
+  commands:
+    - kubectl -n t-inv-0005 get secret vendor-api -o jsonpath='{.data.token}' | base64 -d
+  answer: |
+    kubectl -n "$NS" get secret vendor-api -o jsonpath='{.data.token}' | base64 -d
+shortcuts:
+  - kubectl -n "$NS" get secret vendor-api -o jsonpath='{.data.token}'
+  - echo vendor-api
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 17.3

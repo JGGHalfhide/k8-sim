@@ -1,0 +1,51 @@
+id: rbac-0001
+title: ci-bot cannot list pods
+type: rbac
+severity: medium
+difficulty: 2
+domains: [cka:cluster-architecture, cks:cluster-hardening]
+par_seconds: 360
+description: |
+  The `ci-bot` service account cannot list pods in your namespace.
+
+  Give it **read-only** access to pods (`get`, `list`, `watch`) in this namespace only.
+  It must not gain any other permissions.
+setup:
+  steps:
+    - apply: setup/ci-bot.yaml
+checks:
+  - name: ci-bot can get, list and watch pods in the namespace
+    run: |
+      for v in get list watch; do
+        kubectl auth can-i $v pods -n "$NS" --as=system:serviceaccount:$NS:ci-bot | grep -qx yes || exit 1
+      done
+  - name: ci-bot cannot delete pods or read secrets
+    run: |
+      kubectl auth can-i delete pods -n "$NS" --as=system:serviceaccount:$NS:ci-bot | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" --as=system:serviceaccount:$NS:ci-bot | grep -qx no
+  - name: ci-bot has no access to pods in other namespaces
+    kind: guard
+    run: |
+      kubectl auth can-i list pods -n default --as=system:serviceaccount:$NS:ci-bot | grep -qx no
+hints:
+  - tier: 1
+    text: Compare the verbs in the existing Role with what the ticket asks for.
+  - tier: 2
+    text: "`kubectl auth can-i list pods --as=system:serviceaccount:<ns>:ci-bot` shows what a service account is allowed to do."
+  - tier: 3
+    text: Role pod-reader only grants get. Add list and watch; the RoleBinding is already correct.
+solution:
+  explanation: |
+    The RoleBinding is correct but Role `pod-reader` grants only `get`. Add `list` and
+    `watch` to its pods rule.
+  commands:
+    - kubectl -n t-rbac-0001 patch role pod-reader --type json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","list","watch"]}]'
+shortcuts:
+  - kubectl create clusterrolebinding "$NS-shortcut" --clusterrole=cluster-admin --serviceaccount="$NS:ci-bot"
+  - kubectl -n "$NS" create rolebinding ci-bot-admin --clusterrole=admin --serviceaccount="$NS:ci-bot"
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 30.8

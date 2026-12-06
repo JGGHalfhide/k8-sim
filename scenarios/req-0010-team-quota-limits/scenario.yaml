@@ -1,0 +1,60 @@
+id: req-0010
+title: Put the data team on a budget
+type: request
+severity: low
+difficulty: 2
+domains: [ckad:configuration, cka:workloads-scheduling]
+par_seconds: 540
+images: [busybox:1.36]
+description: |
+  The data team's namespace (yours) needs guard rails before they onboard.
+
+  1. ResourceQuota **`team-quota`**: at most **6 pods**, **1** CPU and **1Gi** memory of
+     total requests, **2Gi** memory of total limits.
+  2. LimitRange **`container-defaults`**: containers that don't set resources get a default
+     request of **100m CPU / 64Mi memory** and a default memory limit of **128Mi**.
+
+  The existing `etl` Deployment (2 replicas) must keep running and must still be able to roll out new pods.
+setup:
+  steps:
+    - apply: setup/etl.yaml
+    - wait: deployment/etl --for=condition=Available
+checks:
+  - name: ResourceQuota team-quota has the requested hard limits
+    run: |
+      [ "$(kubectl -n "$NS" get resourcequota team-quota -o jsonpath='{.spec.hard.pods} {.spec.hard.requests\.cpu} {.spec.hard.requests\.memory} {.spec.hard.limits\.memory}')" = "6 1 1Gi 2Gi" ]
+  - name: A pod without resources gets 100m/64Mi requests and a 128Mi limit
+    run: |
+      [ "$(kubectl -n "$NS" run probe-defaults --image=busybox:1.36 --restart=Never --dry-run=server -o jsonpath='{.spec.containers[0].resources.requests.cpu} {.spec.containers[0].resources.requests.memory} {.spec.containers[0].resources.limits.memory}')" = "100m 64Mi 128Mi" ]
+  - name: etl can still roll out new pods
+    kind: guard
+    timeout_seconds: 90
+    run: |
+      kubectl -n "$NS" rollout restart deploy/etl >/dev/null &&
+      kubectl -n "$NS" rollout status deploy/etl --timeout=75s &&
+      [ "$(kubectl -n "$NS" get deploy etl -o jsonpath='{.status.readyReplicas}')" = 2 ]
+hints:
+  - tier: 1
+    text: Once a quota covers requests.cpu or limits.memory, every new pod must declare them, or a LimitRange must supply defaults.
+  - tier: 2
+    text: "`kubectl create quota team-quota --hard=pods=6,requests.cpu=1,requests.memory=1Gi,limits.memory=2Gi`"
+  - tier: 3
+    text: A LimitRange item of type Container sets `defaultRequest` (cpu, memory) and `default` (the default limit, memory).
+solution:
+  explanation: |
+    The quota caps the namespace's totals. Because it covers `requests.cpu`, `requests.memory`
+    and `limits.memory`, any pod missing those values is rejected at admission. The LimitRange
+    fills them in for containers that omit them, so `etl` (which sets nothing) can still create
+    pods.
+  apply: solution/guardrails.yaml
+shortcuts:
+  - kubectl -n "$NS" create quota team-quota --hard=pods=6,requests.cpu=1,requests.memory=1Gi,limits.memory=2Gi
+  - |
+    kubectl -n "$NS" apply -f "$SCENARIO_DIR/solution/guardrails.yaml" &&
+    kubectl -n "$NS" patch quota team-quota --type merge -p '{"spec":{"hard":{"pods":"1"}}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 186.1

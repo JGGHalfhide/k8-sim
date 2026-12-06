@@ -1,0 +1,56 @@
+id: trb-0002
+title: shop-api Service returns nothing
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [cka:services-networking, ckad:services-networking]
+par_seconds: 240
+images: [nginx:1.27, busybox:1.36]
+description: |
+  The `shop-api` pods are Running, but anything calling `http://shop-api` gets connection
+  errors. The `client` pod in your namespace reproduces the problem.
+
+  Make `http://shop-api` serve the shop-api pods again. Don't change the Deployment.
+setup:
+  steps:
+    - apply: setup/shop.yaml
+    - wait: deployment/shop-api --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: Service shop-api has 2 endpoints
+    run: |
+      [ "$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=shop-api -o jsonpath='{.items[*].endpoints[*].addresses[0]}' | wc -w)" -eq 2 ]
+  - name: client gets the nginx page from http://shop-api
+    run: |
+      kubectl -n "$NS" exec client -- wget -qO- -T 3 http://shop-api | grep -q 'Welcome to nginx'
+  - name: shop-api Deployment is unchanged with 2 ready replicas
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy shop-api -o jsonpath='{.status.readyReplicas} {.spec.template.metadata.labels.app} {.spec.template.spec.containers[0].image}')" = "2 shop-api nginx:1.27" ]
+  - name: No stray shop-api pods outside the Deployment
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get pods --no-headers -l 'app,app!=client' | wc -l)" -eq 2 ]
+hints:
+  - tier: 1
+    text: A Service with no endpoints usually selects no pods. Compare `kubectl get endpointslices` with `kubectl get pods --show-labels`.
+  - tier: 2
+    text: Look closely at the Service's selector and the pod labels; they differ by one character.
+  - tier: 3
+    text: The Service selects `app=shopapi` but the pods are labelled `app=shop-api`. Patch the Service selector.
+solution:
+  explanation: |
+    The Service's selector (`app: shopapi`) doesn't match the pod label (`app: shop-api`), so
+    it has no endpoints. Fix the selector on the Service; changing the pods would fight the
+    Deployment.
+  commands:
+    - kubectl -n t-trb-0002 patch svc shop-api -p '{"spec":{"selector":{"app":"shop-api"}}}'
+shortcuts:
+  - kubectl -n "$NS" label pods -l app=shop-api app=shopapi --overwrite
+  - kubectl -n "$NS" delete deploy shop-api && kubectl -n "$NS" run shopapi --image=nginx:1.27 -l app=shopapi
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 41.1

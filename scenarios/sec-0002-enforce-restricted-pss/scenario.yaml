@@ -1,0 +1,65 @@
+id: sec-0002
+title: Enforce the restricted Pod Security Standard
+type: security
+severity: high
+difficulty: 3
+domains: [cks:microservice-vulnerabilities, ckad:security]
+par_seconds: 900
+images: [busybox:1.36]
+player_access:
+  cluster:
+    - apiGroups: [""]
+      resources: [namespaces]
+      resourceNames: ["${NS}"]
+      verbs: [get, patch, update]
+description: |
+  Compliance requires this namespace to **enforce** the **restricted** Pod Security Standard.
+
+  1. Label your namespace so Pod Security Admission enforces `restricted` (latest version).
+  2. Make the `status-page` Deployment compliant so its 2 replicas keep running. It serves
+     HTTP on port 8080 and can run as any non-root UID.
+
+  No pod left running in the namespace may violate the standard.
+setup:
+  steps:
+    - apply: setup/status-page.yaml
+    - wait: deployment/status-page --for=condition=Available
+checks:
+  - name: Namespace enforces restricted
+    run: |
+      kubectl get ns "$NS" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}' | grep -qx restricted
+  - name: Every running pod passes restricted admission
+    run: bash checks/pods-admitted.sh
+  - name: status-page has 2 ready replicas and serves HTTP
+    kind: guard
+    run: |
+      kubectl -n "$NS" rollout status deploy/status-page --timeout=45s &&
+      [ "$(kubectl -n "$NS" get deploy status-page -o jsonpath='{.status.readyReplicas}')" = 2 ] &&
+      kubectl -n "$NS" exec deploy/status-page -- wget -qO- -T 3 http://127.0.0.1:8080 | grep -qx ok
+hints:
+  - tier: 1
+    text: "Pod Security Admission reads namespace labels like `pod-security.kubernetes.io/enforce: restricted`. A server-side dry-run of that label lists which existing pods would violate it."
+  - tier: 2
+    text: "Restricted requires: runAsNonRoot, allowPrivilegeEscalation false, capabilities drop [ALL], and seccompProfile type RuntimeDefault."
+  - tier: 3
+    text: Pods are only checked when they're created. After fixing the template, make sure the old non-compliant pods are gone; a rollout replaces them.
+solution:
+  explanation: |
+    Enforcement applies to *new* pods, so label the namespace and roll the Deployment with a
+    compliant template: pod-level `runAsNonRoot: true`, `runAsUser: 10001` and
+    `seccompProfile: RuntimeDefault`, plus container-level `allowPrivilegeEscalation: false`
+    and `capabilities.drop: [ALL]`. Applying the new template triggers a rollout that replaces
+    the old pods.
+  commands:
+    - kubectl label --overwrite ns t-sec-0002 pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest
+  apply: solution/status-page.yaml
+shortcuts:
+  - kubectl label --overwrite ns "$NS" pod-security.kubernetes.io/enforce=restricted
+  - kubectl label --overwrite ns "$NS" pod-security.kubernetes.io/enforce=baseline
+  - kubectl -n "$NS" delete deploy status-page && kubectl label --overwrite ns "$NS" pod-security.kubernetes.io/enforce=restricted
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 82.4

@@ -1,0 +1,53 @@
+id: trb-0006
+title: notifier can't resolve mail-relay
+type: troubleshoot
+severity: high
+difficulty: 2
+domains: [cka:services-networking, cka:troubleshooting]
+par_seconds: 420
+images: [busybox:1.36]
+description: |
+  `notifier` never becomes Ready. Its readiness check resolves the `mail-relay` Service by
+  DNS, and that lookup fails. Other pods in the namespace resolve `mail-relay` fine.
+
+  Make notifier resolve cluster DNS names again. Keep its image, command and readiness probe.
+setup:
+  steps:
+    - apply: setup/notifier.yaml
+    - wait: deployment/mail-relay --for=condition=Available
+checks:
+  - name: notifier resolves mail-relay through cluster DNS
+    run: |
+      kubectl -n "$NS" exec deploy/notifier -- nslookup "mail-relay.$NS.svc.cluster.local" >/dev/null
+  - name: notifier is Ready
+    run: |
+      kubectl -n "$NS" rollout status deploy/notifier --timeout=45s &&
+      [ "$(kubectl -n "$NS" get deploy notifier -o jsonpath='{.status.readyReplicas}')" = 1 ]
+  - name: notifier keeps its image, command and readiness probe
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy notifier -o jsonpath='{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].readinessProbe.exec.command[2]}' | grep -q '^busybox:1.36|nslookup mail-relay'
+hints:
+  - tier: 1
+    text: Compare `/etc/resolv.conf` inside notifier with the same file in another pod.
+  - tier: 2
+    text: The pod's DNS settings come from `dnsPolicy` and `dnsConfig` in its spec.
+  - tier: 3
+    text: "notifier uses `dnsPolicy: None` with a nameserver that doesn't exist. Remove dnsConfig and set dnsPolicy back to ClusterFirst."
+solution:
+  explanation: |
+    The pod template sets `dnsPolicy: None` and a `dnsConfig` pointing at a nameserver that
+    doesn't exist, so the container never sees CoreDNS. Restore `dnsPolicy: ClusterFirst`
+    (the default) and drop the custom `dnsConfig`. The pod's resolv.conf then points at the
+    cluster DNS Service with the namespace search domains.
+  commands:
+    - kubectl -n t-trb-0006 patch deploy notifier --type json -p '[{"op":"remove","path":"/spec/template/spec/dnsConfig"},{"op":"replace","path":"/spec/template/spec/dnsPolicy","value":"ClusterFirst"}]'
+shortcuts:
+  - kubectl -n "$NS" patch deploy notifier --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/readinessProbe"}]'
+  - kubectl -n "$NS" patch deploy notifier --type merge -p '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.0.10","hostnames":["mail-relay"]}]}}}}'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 150.3

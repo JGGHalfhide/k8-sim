@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""ktl: terminal companion for K8s Ticket Lab (stdlib only).
+
+  ktl status                    queue for the current shift
+  ktl show <ticket>             description, revealed hints, last check run
+  ktl shift [size]              generate a new shift
+  ktl start <ticket>            deploy a ticket (waits until it is ready)
+  eval "$(ktl env <ticket>)"    point kubectl at the ticket's kubeconfig
+  ktl kubeconfig <ticket>       write the kubeconfig and print its path
+  ktl hint <ticket>             reveal the next hint (costs points)
+  ktl resolve <ticket> [answer] run the checks
+  ktl reset <ticket>            tear down and redeploy (timer and hints carry over)
+  ktl quit <ticket>             forfeit and show the solution
+
+<ticket> is a scenario id (trb-0001) or a ticket number. Server: $KTL_URL (default http://127.0.0.1:8080).
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+URL = os.environ.get("KTL_URL", "http://127.0.0.1:8080").rstrip("/")
+KC_DIR = Path(os.environ.get("KTL_KUBECONFIG_DIR", Path.home() / ".kube" / "ktl"))
+TTY = sys.stdout.isatty()
+C = {k: (v if TTY else "") for k, v in dict(
+    b="\033[1m", d="\033[2m", r="\033[31m", g="\033[32m", y="\033[33m", c="\033[36m", x="\033[0m").items()}
+SEV = {"critical": C["r"], "high": C["y"], "medium": C["c"], "low": C["d"]}
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"{C['r']}ktl: {msg}{C['x']}", file=sys.stderr)
+    sys.exit(code)
+
+
+def call(path: str, method: str = "GET", body: dict | None = None, raw: bool = False):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"} if data else {})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            text = r.read().decode()
+    except urllib.error.HTTPError as e:
+        try:
+            die(json.loads(e.read().decode()).get("error", str(e)))
+        except ValueError:
+            die(str(e))
+    except urllib.error.URLError as e:
+        die(f"cannot reach {URL}: {e.reason}")
+    return text if raw else json.loads(text)
+
+
+def fmt(s: float) -> str:
+    s = int(max(0, s))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def find(ref: str) -> dict:
+    st = call("/api/state")
+    for t in st["tickets"]:
+        if ref in (t["scenario_id"], str(t["ticket_id"])):
+            return t
+    die(f"no ticket {ref} in the current shift")
+
+
+def status(_args) -> None:
+    st = call("/api/state")
+    sh = st["shift"]
+    if not sh:
+        print("No shift yet. Run: ktl shift")
+        return
+    print(f"{C['b']}Shift #{sh['id']}{C['x']}  {sh['score']} pts  {sh['resolved']}/{sh['total']} resolved")
+    for t in st["tickets"]:
+        state = t["state"].replace("_", " ")
+        extra = f" +{t['points']}" if t["state"] == "resolved" else ""
+        timer = f" {fmt(t['elapsed_seconds'])}/{fmt(t['par_seconds'])}" if t.get("elapsed_seconds") is not None and t["state"] in ("in_progress", "deploying") else ""
+        print(f"  {SEV.get(t['severity'], '')}{t['severity']:<8}{C['x']} {t['scenario_id']:<10} "
+              f"{t['type']:<12} {'●' * t['difficulty']:<3} {state:<11}{extra}{timer}  {t['title']}")
+
+
+def show(args) -> None:
+    t = find(args[0])
+    print(f"{C['b']}{t['scenario_id']}: {t['title']}{C['x']}")
+    print(f"{C['d']}{t['severity']} · {t['type']} · difficulty {t['difficulty']} · par {fmt(t['par_seconds'])} · "
+          f"{t['worth']} pts · {t['state']}{C['x']}\n")
+    print(t["description"].rstrip())
+    if t.get("answer_prompt"):
+        print(f"\n{C['c']}Answer: {t['answer_prompt']} → ktl resolve {t['scenario_id']} <answer>{C['x']}")
+    for i, h in enumerate(t.get("hints") or [], 1):
+        print(f"\n{C['y']}Hint {i}:{C['x']} {h}")
+    for r in t.get("last_results") or []:
+        mark = f"{C['g']}✓" if r["passed"] else f"{C['r']}✗"
+        print(f"{mark}{C['x']} {r['name']}" + (f" {C['d']}(guard){C['x']}" if r["kind"] == "guard" else ""))
+    if t.get("solution"):
+        print_solution(t["solution"])
+
+
+def print_solution(s: dict) -> None:
+    print(f"\n{C['b']}Solution{C['x']}\n{s.get('explanation', '').rstrip()}")
+    for c in s.get("commands") or []:
+        print(f"  $ {c}")
+    if s.get("apply_content"):
+        print(f"\n{C['d']}# {s['apply']}{C['x']}\n{s['apply_content'].rstrip()}")
+
+
+def new_shift(args) -> None:
+    body = {"size": int(args[0])} if args else {}
+    call("/api/shifts", "POST", body)
+    status([])
+
+
+def start(args) -> None:
+    t = find(args[0])
+    call(f"/api/tickets/{t['ticket_id']}/start", "POST", {})
+    last = ""
+    while True:
+        t = find(args[0])
+        if t["state"] == "in_progress":
+            print(f"{C['g']}ready{C['x']}. Next: eval \"$(ktl env {t['scenario_id']})\"")
+            return
+        if t["state"] == "open":
+            die(f"setup failed: {t.get('last_error')}")
+        if t.get("progress") and t["progress"] != last:
+            last = t["progress"]
+            print(f"{C['d']}  {last}{C['x']}")
+        time.sleep(1)
+
+
+def write_kubeconfig(ref: str) -> Path:
+    t = find(ref)
+    text = call(f"/api/tickets/{t['ticket_id']}/kubeconfig", raw=True)
+    KC_DIR.mkdir(parents=True, exist_ok=True)
+    path = KC_DIR / f"{t['scenario_id']}.kubeconfig"
+    path.write_text(text)
+    path.chmod(0o600)
+    return path
+
+
+def env(args) -> None:
+    path = write_kubeconfig(args[0])
+    print(f"export KUBECONFIG={path}")
+
+
+def kubeconfig(args) -> None:
+    print(write_kubeconfig(args[0]))
+
+
+def hint(args) -> None:
+    t = find(args[0])
+    h = call(f"/api/tickets/{t['ticket_id']}/hint", "POST", {})
+    print(f"{C['y']}Hint {h['tier']}:{C['x']} {h['text']}")
+
+
+def resolve(args) -> None:
+    t = find(args[0])
+    answer = " ".join(args[1:])
+    print(f"{C['d']}running checks…{C['x']}")
+    r = call(f"/api/tickets/{t['ticket_id']}/resolve", "POST", {"answer": answer})
+    for c in r["results"]:
+        mark = f"{C['g']}✓" if c["passed"] else f"{C['r']}✗"
+        print(f"{mark}{C['x']} {c['name']}" + (f" {C['d']}(guard){C['x']}" if c["kind"] == "guard" else ""))
+    if r["passed"]:
+        s = r["score"]
+        print(f"\n{C['g']}{C['b']}Resolved: +{s['points']} points{C['x']}"
+              f"{C['d']} (par bonus {'+' + str(s['par_bonus']) if s['under_par'] else 'missed'}, hint penalty -{s['hint_penalty']}){C['x']}")
+    elif r.get("revealed_hint"):
+        print(f"\n{C['y']}Hint {r['revealed_hint']['tier']}:{C['x']} {r['revealed_hint']['text']}")
+
+
+def reset(args) -> None:
+    t = find(args[0])
+    call(f"/api/tickets/{t['ticket_id']}/reset", "POST", {})
+    print("redeploying…")
+    while find(args[0])["state"] == "deploying":
+        time.sleep(1)
+    t = find(args[0])
+    print("ready" if t["state"] == "in_progress" else f"reset failed: {t.get('last_error')}")
+
+
+def quit_(args) -> None:
+    t = find(args[0])
+    if sys.stdin.isatty():
+        if input(f"Forfeit {t['scenario_id']} for 0 points? [y/N] ").strip().lower() != "y":
+            return
+    print_solution(call(f"/api/tickets/{t['ticket_id']}/quit", "POST", {}))
+
+
+CMDS = {"status": (status, 0), "show": (show, 1), "shift": (new_shift, 0), "start": (start, 1), "env": (env, 1),
+        "kubeconfig": (kubeconfig, 1), "hint": (hint, 1), "resolve": (resolve, 1), "reset": (reset, 1), "quit": (quit_, 1)}
+
+
+def main(argv: list[str]) -> None:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    cmd, *args = argv
+    if cmd not in CMDS:
+        die(f"unknown command {cmd!r}; see ktl --help")
+    fn, nargs = CMDS[cmd]
+    if len(args) < nargs:
+        die(f"usage: ktl {cmd} <ticket>")
+    fn(args)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

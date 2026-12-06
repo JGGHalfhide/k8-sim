@@ -1,0 +1,66 @@
+id: trb-0004
+title: uploader can't get its volume
+type: troubleshoot
+severity: high
+difficulty: 2
+domains: [cka:storage, cka:troubleshooting]
+par_seconds: 420
+images: [busybox:1.36]
+description: |
+  The `uploader` pod has been Pending since it was deployed and its claim `uploads` never binds.
+  The platform team says the cluster only offers its **default StorageClass**.
+
+  Get `uploader` running with the `uploads` claim mounted at `/uploads`. Keep the claim name.
+setup:
+  steps:
+    - apply: setup/uploader.yaml
+checks:
+  - name: PVC uploads is Bound
+    run: |
+      kubectl -n "$NS" get pvc uploads -o jsonpath='{.status.phase}' | grep -qx Bound
+  - name: uploader is ready and mounts claim uploads at /uploads
+    run: |
+      kubectl -n "$NS" rollout status deploy/uploader --timeout=45s &&
+      v=$(kubectl -n "$NS" get deploy uploader -o jsonpath='{.spec.template.spec.volumes[?(@.persistentVolumeClaim.claimName=="uploads")].name}') &&
+      [ -n "$v" ] && kubectl -n "$NS" get deploy uploader -o jsonpath="{.spec.template.spec.containers[0].volumeMounts[?(@.name==\"$v\")].mountPath}" | grep -qx /uploads
+  - name: uploader can write to /uploads
+    kind: guard
+    run: |
+      kubectl -n "$NS" exec deploy/uploader -- sh -c 'echo ok > /uploads/.probe && cat /uploads/.probe' | grep -qx ok
+hints:
+  - tier: 1
+    text: "`kubectl describe pvc uploads` explains why it is not binding."
+  - tier: 2
+    text: The claim asks for a StorageClass that doesn't exist. Most PVC spec fields are immutable, so you'll have to recreate the claim.
+  - tier: 3
+    text: Scale uploader to 0 (a pod using the claim blocks its deletion), delete the PVC, recreate it with storageClassName local-path, then scale back to 1.
+solution:
+  explanation: |
+    The claim requests StorageClass `fast-ssd`, which doesn't exist. `storageClassName` is
+    immutable, so scale the Deployment down (PVC protection keeps a claim while a pod references
+    it), recreate the PVC with the default class `local-path`, and scale back up. Its
+    `WaitForFirstConsumer` mode binds as soon as the new pod is scheduled.
+  commands:
+    - kubectl -n t-trb-0004 scale deploy/uploader --replicas=0
+    - kubectl -n t-trb-0004 delete pvc uploads --wait=true --timeout=60s
+    - |
+      kubectl -n t-trb-0004 apply -f - <<'Y'
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: uploads}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: {requests: {storage: 256Mi}}
+      Y
+    - kubectl -n t-trb-0004 scale deploy/uploader --replicas=1
+shortcuts:
+  - |
+    kubectl -n "$NS" patch deploy uploader --type json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":{"name":"data","emptyDir":{}}}]'
+  - kubectl -n "$NS" delete deploy uploader
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 102.4

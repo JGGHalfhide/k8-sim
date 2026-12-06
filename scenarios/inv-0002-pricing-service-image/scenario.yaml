@@ -1,0 +1,55 @@
+id: inv-0002
+title: Which build is pricing serving?
+type: investigate
+severity: medium
+difficulty: 2
+domains: [ckad:services-networking, cka:services-networking]
+par_seconds: 300
+images: [nginx:1.27, nginx:1.27-alpine, busybox:1.36]
+description: |
+  Three `pricing` Deployments run in your namespace after a messy migration, and nobody is
+  sure which one live traffic reaches.
+
+  Enter the **container image** (as written in the pod spec, e.g. `repo:tag`) of the pods that
+  the **`pricing` Service** actually sends traffic to.
+setup:
+  steps:
+    - apply: setup/pricing.yaml
+    - wait: deployment --all --for=condition=Available
+answer:
+  prompt: Image (repo:tag)
+checks:
+  - name: The image matches the pods behind Service pricing
+    run: |
+      pod=$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=pricing -o jsonpath='{.items[0].endpoints[0].targetRef.name}')
+      expected=$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.spec.containers[0].image}')
+      [ -n "$expected" ] && [ "${ANSWER#docker.io/library/}" = "$expected" ]
+  - name: All three pricing Deployments still exist
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy -o name | grep -c pricing)" -eq 3 ]
+hints:
+  - tier: 1
+    text: A Service picks pods by label selector. Start from `kubectl describe svc pricing`.
+  - tier: 2
+    text: "`kubectl get endpointslices -l kubernetes.io/service-name=pricing` lists the pods the Service routes to."
+  - tier: 3
+    text: Match the Service's selector against `kubectl get pods --show-labels`, then read that pod's image with `kubectl get pod <name> -o jsonpath='{.spec.containers[0].image}'`.
+solution:
+  explanation: |
+    The Service selects `app=pricing, release=2026-11`. Only the `pricing-fall` pods carry both
+    labels, and its EndpointSlice lists them. Their image is the answer.
+  commands:
+    - kubectl -n t-inv-0002 get svc pricing -o wide
+    - kubectl -n t-inv-0002 get pods -l app=pricing,release=2026-11 -o jsonpath='{.items[0].spec.containers[0].image}'
+  answer: |
+    kubectl -n "$NS" get pods -l app=pricing,release=2026-11 -o jsonpath='{.items[0].spec.containers[0].image}'
+shortcuts:
+  - echo nginx:1.27
+  - echo busybox:1.36
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 19.7

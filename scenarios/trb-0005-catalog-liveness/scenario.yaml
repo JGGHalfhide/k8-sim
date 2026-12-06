@@ -1,0 +1,60 @@
+id: trb-0005
+title: catalog restarts every minute
+type: troubleshoot
+severity: high
+difficulty: 1
+domains: [ckad:observability, cka:troubleshooting]
+par_seconds: 300
+images: [nginx:1.27]
+description: |
+  `catalog` pods keep getting restarted by the kubelet even though nginx itself looks healthy.
+
+  Stop the restarts. catalog must **keep a liveness probe**; nginx serves its health page at `/`.
+setup:
+  steps:
+    - apply: setup/catalog.yaml
+    - run: setup/wait-for-restart.sh
+checks:
+  - name: The liveness probe's target answers inside the pod
+    run: |
+      path=$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.httpGet.path}')
+      port=$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.httpGet.port}')
+      tcp=$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.tcpSocket.port}')
+      if [ -n "$tcp" ]; then [ "$tcp" = 80 ] || [ "$tcp" = http ]; else
+        [ "$port" = http ] && port=80
+        kubectl -n "$NS" exec deploy/catalog -- curl -fsS -o /dev/null "http://127.0.0.1:${port}${path}"
+      fi
+  - name: catalog pods stop restarting
+    timeout_seconds: 60
+    run: |
+      kubectl -n "$NS" rollout status deploy/catalog --timeout=30s || exit 1
+      a=$(kubectl -n "$NS" get pods -l app=catalog -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      sleep 20
+      b=$(kubectl -n "$NS" get pods -l app=catalog -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      [ "$a" = "$b" ] && [ "$(kubectl -n "$NS" get deploy catalog -o jsonpath='{.status.readyReplicas}')" = 2 ]
+  - name: catalog still has a liveness probe
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy catalog -o jsonpath='{.spec.template.spec.containers[0].livenessProbe}' | grep -q .
+hints:
+  - tier: 1
+    text: "`kubectl describe pod` lists why the kubelet killed the container."
+  - tier: 2
+    text: The liveness probe gets HTTP 404. Check which path it requests.
+  - tier: 3
+    text: The probe requests /healthz, which nginx doesn't serve. Change the probe path to /.
+solution:
+  explanation: |
+    The liveness probe requests `/healthz`; stock nginx returns 404 there, so after three
+    failures the kubelet restarts the container. Point the probe at `/`.
+  commands:
+    - kubectl -n t-trb-0005 patch deploy catalog --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/httpGet/path","value":"/"}]'
+shortcuts:
+  - kubectl -n "$NS" patch deploy catalog --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/livenessProbe"}]'
+  - kubectl -n "$NS" patch deploy catalog --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/failureThreshold","value":1000}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 206.6

@@ -1,0 +1,50 @@
+id: trb-0003
+title: ledger pods stuck in Pending
+type: troubleshoot
+severity: medium
+difficulty: 1
+domains: [cka:workloads-scheduling, ckad:configuration]
+par_seconds: 240
+images: [busybox:1.36]
+description: |
+  The `ledger` Deployment was rolled out an hour ago and its pods have been **Pending** ever since.
+  The service owner says ledger needs **64Mi** of memory.
+
+  Get both replicas running. Keep a memory request on the container.
+setup:
+  steps:
+    - apply: setup/ledger.yaml
+checks:
+  - name: ledger has 2 ready replicas
+    run: |
+      kubectl -n "$NS" rollout status deploy/ledger --timeout=45s &&
+      [ "$(kubectl -n "$NS" get deploy ledger -o jsonpath='{.status.readyReplicas}')" = 2 ]
+  - name: ledger requests 64Mi of memory
+    run: |
+      kubectl -n "$NS" get deploy ledger -o jsonpath='{.spec.template.spec.containers[0].resources.requests.memory}' | grep -qx 64Mi
+  - name: ledger still runs busybox:1.36
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy ledger -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -qx busybox:1.36
+hints:
+  - tier: 1
+    text: "`kubectl describe pod` shows the scheduler's reason in the Events section."
+  - tier: 2
+    text: No node has enough allocatable memory for what the pods request. Compare the request with what the owner said.
+  - tier: 3
+    text: The request is 64Gi instead of 64Mi. Use `kubectl set resources deploy/ledger --requests=memory=64Mi`.
+solution:
+  explanation: |
+    The pods request 64**Gi** of memory, more than any node has, so the scheduler reports
+    `Insufficient memory`. Change the request to 64Mi and the new ReplicaSet schedules.
+  commands:
+    - kubectl -n t-trb-0003 set resources deploy/ledger --requests=memory=64Mi
+shortcuts:
+  - kubectl -n "$NS" patch deploy ledger --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/resources"}]'
+  - kubectl -n "$NS" delete deploy ledger
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 78.4

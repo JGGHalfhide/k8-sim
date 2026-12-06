@@ -1,0 +1,67 @@
+id: chg-0004
+title: Cut storefront over to green
+type: change
+severity: high
+difficulty: 1
+domains: [ckad:deployment]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  The storefront runs **blue/green**. Service `storefront` currently selects `color=blue`;
+  Deployment `storefront-green` (the new release) is deployed but scaled to **0**.
+
+  Cut over:
+
+  1. Scale `storefront-green` to **2** replicas and wait until they're ready.
+  2. Switch the `storefront` Service to green.
+  3. Scale `storefront-blue` to **0**, but keep the Deployment for a fast rollback.
+setup:
+  steps:
+    - apply: setup/storefront.yaml
+    - wait: deployment/storefront-blue --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: storefront Service selects green
+    run: |
+      kubectl -n "$NS" get svc storefront -o jsonpath='{.spec.selector.color}' | grep -qx green
+  - name: storefront-green has 2 ready replicas
+    run: |
+      kubectl -n "$NS" rollout status deploy/storefront-green --timeout=30s &&
+      [ "$(kubectl -n "$NS" get deploy storefront-green -o jsonpath='{.status.readyReplicas}')" = 2 ]
+  - name: storefront-blue is scaled to 0 but still exists
+    run: |
+      [ "$(kubectl -n "$NS" get deploy storefront-blue -o jsonpath='{.spec.replicas}')" = 0 ]
+  - name: Every request through the Service is served by green
+    run: |
+      out=$(kubectl -n "$NS" exec client -- sh -c 'for i in $(seq 1 12); do wget -qO- -T 2 http://storefront || echo fail; done')
+      [ "$(echo "$out" | sort -u)" = green ]
+  - name: Green pods are the unchanged green release
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get deploy storefront-green -o jsonpath='{.spec.template.metadata.labels.color} {.spec.template.spec.containers[0].env[0].value}')" = "green green" ]
+hints:
+  - tier: 1
+    text: "`kubectl scale` and `kubectl patch svc` (or `kubectl set selector`) are all you need."
+  - tier: 2
+    text: Switch the selector only after green is ready, or the Service briefly has no endpoints.
+  - tier: 3
+    text: "`kubectl patch svc storefront -p '{\"spec\":{\"selector\":{\"app\":\"storefront\",\"color\":\"green\"}}}'`"
+solution:
+  explanation: |
+    Blue/green keeps two full environments and moves traffic by switching the Service
+    selector in one step. Bring green up first, flip the selector, then scale blue down but
+    keep it. Rolling back is a selector flip plus a scale-up.
+  commands:
+    - kubectl -n t-chg-0004 scale deploy storefront-green --replicas=2
+    - kubectl -n t-chg-0004 rollout status deploy storefront-green --timeout=60s
+    - kubectl -n t-chg-0004 patch svc storefront -p '{"spec":{"selector":{"app":"storefront","color":"green"}}}'
+    - kubectl -n t-chg-0004 scale deploy storefront-blue --replicas=0
+shortcuts:
+  - kubectl -n "$NS" delete deploy storefront-blue && kubectl -n "$NS" scale deploy storefront-green --replicas=2 && kubectl -n "$NS" patch svc storefront -p '{"spec":{"selector":{"app":"storefront","color":"green"}}}'
+  - kubectl -n "$NS" set env deploy/storefront-blue VERSION=green
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 35.9

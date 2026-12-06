@@ -1,0 +1,68 @@
+id: rbac-0002
+title: Give release-bot just enough access
+type: rbac
+severity: medium
+difficulty: 1
+domains: [cka:cluster-architecture, ckad:security]
+par_seconds: 360
+description: |
+  The `release-bot` ServiceAccount ships new images and then checks the logs.
+  In this namespace it needs to:
+
+  - **get, list and patch Deployments**
+  - **get and list Pods**, and **read pod logs**
+
+  Create Role **`release-bot`** and RoleBinding **`release-bot`**. Nothing more.
+setup:
+  steps:
+    - apply: setup/sa.yaml
+checks:
+  - name: release-bot can get, list and patch Deployments
+    run: |
+      for v in get list patch; do
+        kubectl auth can-i $v deployments.apps -n "$NS" --as=system:serviceaccount:$NS:release-bot | grep -qx yes || exit 1
+      done
+  - name: release-bot can list Pods and read their logs
+    run: |
+      as=--as=system:serviceaccount:$NS:release-bot
+      kubectl auth can-i list pods -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i get pods --subresource=log -n "$NS" $as | grep -qx yes
+  - name: release-bot cannot delete Deployments, create Pods or read Secrets
+    run: |
+      as=--as=system:serviceaccount:$NS:release-bot
+      kubectl auth can-i delete deployments.apps -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i create pods -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no
+  - name: Role and RoleBinding are both named release-bot
+    run: |
+      [ "$(kubectl -n "$NS" get rolebinding release-bot -o jsonpath='{.roleRef.kind}/{.roleRef.name}')" = Role/release-bot ]
+  - name: release-bot has no access outside the namespace
+    kind: guard
+    run: |
+      kubectl auth can-i list pods -n kube-system --as=system:serviceaccount:$NS:release-bot | grep -qx no
+hints:
+  - tier: 1
+    text: Pod logs are a subresource. RBAC names it `pods/log`.
+  - tier: 2
+    text: "`kubectl create role` accepts several `--verb` and `--resource` values, but every verb applies to every resource. Two rules may be cleaner in YAML."
+  - tier: 3
+    text: "Rules: deployments (apps) get/list/patch; pods get/list; pods/log get. Then `kubectl create rolebinding release-bot --role=release-bot --serviceaccount=<ns>:release-bot`."
+solution:
+  explanation: |
+    RBAC is additive and default-deny, so list exactly what the bot needs: Deployments in the
+    `apps` group (get, list, patch), Pods (get, list) and the `pods/log` subresource (get).
+    Bind it with a RoleBinding so it applies only in this namespace.
+  commands:
+    - kubectl -n t-rbac-0002 create role release-bot --verb=get,list,patch --resource=deployments.apps
+    - |
+      kubectl -n t-rbac-0002 patch role release-bot --type json -p '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["pods","pods/log"],"verbs":["get","list"]}}]'
+    - kubectl -n t-rbac-0002 create rolebinding release-bot --role=release-bot --serviceaccount=t-rbac-0002:release-bot
+shortcuts:
+  - kubectl -n "$NS" create rolebinding release-bot --clusterrole=edit --serviceaccount="$NS:release-bot"
+  - kubectl -n "$NS" create role release-bot --verb='*' --resource=deployments.apps,pods,pods/log && kubectl -n "$NS" create rolebinding release-bot --role=release-bot --serviceaccount="$NS:release-bot"
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 32.6

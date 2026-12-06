@@ -1,0 +1,16 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metrics-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: metrics-agent}
+  template:
+    metadata:
+      labels: {app: metrics-agent}
+    spec:
+      containers:
+        - name: agent
+          image: busybox:1.36
+          command: [sh, -c, "while true; do echo scraping node metrics; sleep 30; done"]

@@ -1,0 +1,58 @@
+id: rbac-0003
+title: auditor gets Forbidden everywhere
+type: rbac
+severity: low
+difficulty: 2
+domains: [cka:cluster-architecture, cks:cluster-hardening]
+par_seconds: 420
+description: |
+  The `auditor` ServiceAccount should have **read-only access to this namespace** through the
+  built-in `view` ClusterRole, but every request it makes is Forbidden. RoleBinding
+  `auditor-view` was supposed to set that up.
+
+  Fix it. auditor must stay read-only, must not read Secrets, and must have no access outside
+  this namespace.
+setup:
+  steps:
+    - apply: setup/auditor.yaml
+checks:
+  - name: auditor can read workloads in the namespace
+    run: |
+      as=--as=system:serviceaccount:$NS:auditor
+      kubectl auth can-i list deployments.apps -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i get pods -n "$NS" $as | grep -qx yes &&
+      kubectl auth can-i list configmaps -n "$NS" $as | grep -qx yes
+  - name: auditor cannot change anything or read Secrets
+    run: |
+      as=--as=system:serviceaccount:$NS:auditor
+      kubectl auth can-i create deployments.apps -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i delete pods -n "$NS" $as | grep -qx no &&
+      kubectl auth can-i get secrets -n "$NS" $as | grep -qx no
+  - name: auditor has no access outside the namespace
+    kind: guard
+    run: |
+      kubectl auth can-i list pods -n default --as=system:serviceaccount:$NS:auditor | grep -qx no &&
+      kubectl auth can-i list nodes --as=system:serviceaccount:$NS:auditor | grep -qx no
+hints:
+  - tier: 1
+    text: "`kubectl describe rolebinding auditor-view` shows the subjects it binds."
+  - tier: 2
+    text: A ServiceAccount subject names a namespace too. Which ServiceAccount does this binding actually grant?
+  - tier: 3
+    text: The subject points at auditor in namespace `default`. Change the subject's namespace to yours (subjects are editable; roleRef is not).
+solution:
+  explanation: |
+    A ServiceAccount subject is identified by name **and** namespace. The binding grants `view`
+    to `default:auditor`, which doesn't exist, not to this namespace's auditor. Patch the
+    subject's namespace. `view` already excludes Secrets.
+  commands:
+    - kubectl -n t-rbac-0003 patch rolebinding auditor-view --type json -p '[{"op":"replace","path":"/subjects/0/namespace","value":"t-rbac-0003"}]'
+shortcuts:
+  - kubectl create clusterrolebinding "$NS-auditor" --clusterrole=view --serviceaccount="$NS:auditor"
+  - kubectl -n "$NS" create rolebinding auditor-edit --clusterrole=edit --serviceaccount="$NS:auditor"
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 31.1

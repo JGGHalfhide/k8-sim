@@ -1,0 +1,53 @@
+id: trb-0008
+title: indexer keeps dying on startup
+type: troubleshoot
+severity: medium
+difficulty: 2
+domains: [cka:troubleshooting, ckad:configuration]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  `indexer` restarts every time it loads its index. The owner measured it: it peaks at about
+  **40MiB** while loading, then idles.
+
+  Get indexer running stably. Set its memory **limit to 64Mi**; keep the existing memory request.
+setup:
+  steps:
+    - apply: setup/indexer.yaml
+    - run: setup/wait-for-oom.sh
+checks:
+  - name: indexer memory limit is 64Mi
+    run: |
+      kubectl -n "$NS" get deploy indexer -o jsonpath='{.spec.template.spec.containers[0].resources.limits.memory}' | grep -qx 64Mi
+  - name: indexer is Ready and loaded its index without restarting
+    timeout_seconds: 90
+    run: |
+      kubectl -n "$NS" rollout status deploy/indexer --timeout=60s &&
+      kubectl -n "$NS" logs deploy/indexer | grep -q 'index loaded' &&
+      [ "$(kubectl -n "$NS" get pods -l app=indexer -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')" = 0 ]
+  - name: indexer keeps its 16Mi memory request
+    kind: guard
+    run: |
+      kubectl -n "$NS" get deploy indexer -o jsonpath='{.spec.template.spec.containers[0].resources.requests.memory}' | grep -qx 16Mi
+hints:
+  - tier: 1
+    text: Look at the container's last state in `kubectl describe pod`. Why did it terminate?
+  - tier: 2
+    text: Reason OOMKilled means the container went over its memory limit.
+  - tier: 3
+    text: The limit is 24Mi. Run `kubectl set resources deploy/indexer --limits=memory=64Mi`.
+solution:
+  explanation: |
+    The container is OOMKilled: its 24Mi memory limit is below the ~40MiB it uses while
+    loading. Raise the limit to 64Mi; the request (what the scheduler reserves) stays at 16Mi.
+  commands:
+    - kubectl -n t-trb-0008 set resources deploy/indexer --limits=memory=64Mi
+shortcuts:
+  - kubectl -n "$NS" patch deploy indexer --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/resources"}]'
+  - kubectl -n "$NS" set resources deploy/indexer --limits=memory=64Mi --requests=memory=64Mi
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 54.0

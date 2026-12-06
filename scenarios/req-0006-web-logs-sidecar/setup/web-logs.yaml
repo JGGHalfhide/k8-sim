@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-logs
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web-logs}
+  template:
+    metadata:
+      labels: {app: web-logs}
+    spec:
+      containers:
+        - name: web
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - 'mkdir -p /var/log/app; i=0; while true; do i=$((i+1)); echo "10.0.0.$((i%250)) - - GET /item/$i 200" >> /var/log/app/access.log; sleep 2; done'

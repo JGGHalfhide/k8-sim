@@ -1,0 +1,63 @@
+id: req-0005
+title: Schedule the nightly report
+type: request
+severity: low
+difficulty: 1
+domains: [ckad:application-design, cka:workloads-scheduling]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  Finance wants a nightly report job.
+
+  1. Create CronJob `nightly-report` that runs at **02:30 every day** using `busybox:1.36`
+     with command `sh -c 'echo report generated'`.
+  2. It must never run two reports at once (**concurrencyPolicy Forbid**), keep **3**
+     successful and **1** failed Job in history.
+  3. Finance wants a report now: create Job `nightly-report-manual` **from the CronJob** and
+     let it complete.
+checks:
+  - name: nightly-report runs at 02:30 daily
+    run: |
+      kubectl -n "$NS" get cronjob nightly-report -o jsonpath='{.spec.schedule}' | grep -qx '30 2 \* \* \*'
+  - name: nightly-report forbids concurrent runs and keeps 3/1 history
+    run: |
+      [ "$(kubectl -n "$NS" get cronjob nightly-report -o jsonpath='{.spec.concurrencyPolicy} {.spec.successfulJobsHistoryLimit} {.spec.failedJobsHistoryLimit}')" = "Forbid 3 1" ]
+  - name: nightly-report runs busybox:1.36 and prints the report
+    run: |
+      kubectl -n "$NS" get cronjob nightly-report -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}' | grep -qx busybox:1.36
+  - name: Job nightly-report-manual was created from the CronJob and completed
+    timeout_seconds: 60
+    run: |
+      kubectl -n "$NS" get job nightly-report-manual -o jsonpath='{.metadata.annotations.cronjob\.kubernetes\.io/instantiate}' | grep -qx manual &&
+      kubectl -n "$NS" wait --for=condition=Complete job/nightly-report-manual --timeout=45s >/dev/null &&
+      kubectl -n "$NS" logs job/nightly-report-manual | grep -qx 'report generated'
+  - name: CronJob is not suspended
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get cronjob nightly-report -o jsonpath='{.spec.suspend}')" != true ]
+hints:
+  - tier: 1
+    text: "`kubectl create cronjob` takes `--schedule`; the other fields can be set in the YAML it generates (`--dry-run=client -o yaml`)."
+  - tier: 2
+    text: Cron fields are minute, hour, day-of-month, month, day-of-week.
+  - tier: 3
+    text: "`kubectl create job nightly-report-manual --from=cronjob/nightly-report` runs the CronJob's template once."
+solution:
+  explanation: |
+    Create the CronJob with schedule `30 2 * * *`, `concurrencyPolicy: Forbid` and history
+    limits 3 and 1. Then run it once with `kubectl create job --from=cronjob/...`. That copies
+    the job template and annotates the Job as a manual instantiation.
+  apply: solution/cronjob.yaml
+  commands:
+    - kubectl -n t-req-0005 create job nightly-report-manual --from=cronjob/nightly-report
+shortcuts:
+  - kubectl -n "$NS" create cronjob nightly-report --image=busybox:1.36 --schedule='30 2 * * *' -- sh -c 'echo report generated' && kubectl -n "$NS" create job nightly-report-manual --from=cronjob/nightly-report
+  - |
+    kubectl -n "$NS" apply -f "$SCENARIO_DIR/solution/cronjob.yaml" &&
+    kubectl -n "$NS" create job nightly-report-manual --image=busybox:1.36 -- sh -c 'echo report generated'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 34.6

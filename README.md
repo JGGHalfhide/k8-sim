@@ -1,0 +1,167 @@
+# K8s Ticket Lab
+
+A single-player Kubernetes practice game. A web dashboard shows a queue of tickets: things are
+broken, insecure, or requested. You resolve each one **in your own terminal with kubectl**
+against a real k3s cluster. Checks verify the outcome, hints cost points, and quitting reveals
+the solution.
+
+Scenarios cover the **CKA, CKAD and CKS** curricula. Every scenario in the pool has been
+validated against a live cluster: it is broken when deployed, the reference solution fixes it
+*using only the player's permissions*, and known shortcuts (delete it, replace it, bind
+cluster-admin…) don't pass.
+
+```
+Browser ──HTTP──▶ Backend (FastAPI + SQLite, admin kubeconfig) ──deploy/check──▶ k3s (1 server + 2 agents)
+Terminal ── kubectl with a per-ticket, namespace-scoped kubeconfig ───────────────▶  one namespace per ticket
+```
+
+## Quick start
+
+Requirements: Linux host with libvirt (you in the `libvirt` group), `kubectl`, Python ≥ 3.11,
+`genisoimage`, ~10 GB RAM free for the VMs.
+
+```bash
+# 1. Cluster: three Ubuntu VMs with k3s + add-ons (≈3 min). Writes ~/.local/share/k8s-ticket-lab/admin.kubeconfig
+bash cluster/vm/provision.sh
+
+# 2. Backend
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8080
+
+# 3. Play: open http://127.0.0.1:8080, press "New shift", then Start a ticket
+ln -s "$PWD/cli/ktl" ~/.local/bin/ktl          # optional terminal companion
+eval "$(ktl env trb-0001)"                      # point kubectl at the ticket's kubeconfig
+kubectl get pods
+```
+
+Already have a k3s/k8s cluster? Put an admin kubeconfig at
+`~/.local/share/k8s-ticket-lab/admin.kubeconfig` (or set `KTL_ADMIN_KUBECONFIG`), adjust
+`cluster.nodes` / `cluster.prepull` in `config.yaml`, and run `cluster/addons.sh`. A few
+scenarios assume k3s specifics (Traefik, local-path); see `CLAUDE.md`.
+
+## Playing
+
+| Action | Dashboard | Terminal |
+|---|---|---|
+| New shift (5–10 tickets) | **New shift** | `ktl shift 7` |
+| Deploy a ticket; the timer starts when it's ready | **Start** | `ktl start trb-0001` |
+| Get the ticket kubeconfig | Copy / Download | `eval "$(ktl env trb-0001)"` |
+| Reveal next hint (−15% of the ticket's points each) | **Hint** | `ktl hint trb-0001` |
+| Run checks. Failing reveals the next hint | **Resolved** / **Submit** | `ktl resolve trb-0001 [answer]` |
+| Redeploy from scratch; timer and hints carry over | **Reset** | `ktl reset trb-0001` |
+| Forfeit (0 points) and show the solution | **Quit** | `ktl quit trb-0001` |
+
+At most 2 tickets are active at once. Each runs in namespace `t-<id>`. Your kubeconfig has
+`admin` in that namespace, read-only cluster info (nodes, PVs, StorageClasses, metrics…), and
+whatever extra cluster access the ticket needs (e.g. creating a PV).
+
+**Scoring:** base points by difficulty (10/20/40) × severity (low 1.0 … critical 2.0),
++20% if resolved within par time, −15% per revealed hint (max −45%), and never below 25%.
+All tunable in `config.yaml`.
+
+## Authoring scenarios
+
+Scenarios are YAML plus manifests and scripts under `scenarios/`, written and validated at build time
+with Claude Code (see **`CLAUDE.md`** for the author role and conventions; schema in
+`schemas/scenario.schema.json`).
+
+```bash
+.venv/bin/python tools/validate_scenario.py scenarios/trb-0001-checkout-crashloop           # live validation
+.venv/bin/python tools/validate_scenario.py scenarios/trb-0001-checkout-crashloop --static-only
+bash tools/validate_all.sh                 # everything (≈40 min); or a glob: bash tools/validate_all.sh 'sec-*'
+.venv/bin/python tools/catalog.py --update # refresh the table below
+.venv/bin/python -m pytest backend/tests   # engine unit tests (no cluster needed)
+```
+
+Only scenarios with `validation.validated: true` enter shifts (set
+`queue.include_unvalidated: true` while developing).
+
+## Scenario catalog
+
+<!-- catalog:begin -->
+38 scenarios: 5 change, 5 investigate, 3 rbac, 10 request, 6 security, 9 troubleshoot.
+
+| ID | Title | Type | Sev | Diff | Domains | Validated |
+|---|---|---|---|---|---|---|
+| `chg-0001` | web-frontend release 2 is stuck | change | high | ● | ckad:deployment, cka:workloads-scheduling | ✓ |
+| `chg-0002` | Canary release for checkout v2 | change | medium | ●● | ckad:deployment, cka:workloads-scheduling | ✓ |
+| `chg-0003` | Right-size the search service | change | low | ● | ckad:configuration, cka:workloads-scheduling | ✓ |
+| `chg-0004` | Cut storefront over to green | change | high | ● | ckad:deployment | ✓ |
+| `chg-0005` | Pin session-cache to the cache node | change | medium | ●● | cka:workloads-scheduling, ckad:application-design | ✓ |
+| `inv-0001` | Which pod keeps restarting? | investigate | low | ● | cka:troubleshooting, ckad:observability | ✓ |
+| `inv-0002` | Which build is pricing serving? | investigate | medium | ●● | ckad:services-networking, cka:services-networking | ✓ |
+| `inv-0003` | Who is eating the memory? | investigate | high | ● | cka:troubleshooting | ✓ |
+| `inv-0004` | Find the declined transaction | investigate | high | ● | ckad:observability, cka:troubleshooting | ✓ |
+| `inv-0005` | What's the vendor API token? | investigate | low | ● | ckad:configuration, ckad:security | ✓ |
+| `rbac-0001` | ci-bot cannot list pods | rbac | medium | ●● | cka:cluster-architecture, cks:cluster-hardening | ✓ |
+| `rbac-0002` | Give release-bot just enough access | rbac | medium | ● | cka:cluster-architecture, ckad:security | ✓ |
+| `rbac-0003` | auditor gets Forbidden everywhere | rbac | low | ●● | cka:cluster-architecture, cks:cluster-hardening | ✓ |
+| `req-0001` | Provision storage for the reports app | request | medium | ●● | cka:storage | ✓ |
+| `req-0002` | Expose inventory inside and outside the cluster | request | medium | ● | ckad:services-networking, cka:services-networking | ✓ |
+| `req-0003` | Route shop and blog hostnames through Ingress | request | medium | ●● | cka:services-networking, ckad:services-networking | ✓ |
+| `req-0004` | Publish the API through the Gateway API | request | medium | ●●● | cka:services-networking | ✓ |
+| `req-0005` | Schedule the nightly report | request | low | ● | ckad:application-design, cka:workloads-scheduling | ✓ |
+| `req-0006` | Ship web access logs with a sidecar | request | medium | ●● | ckad:application-design, cka:troubleshooting | ✓ |
+| `req-0007` | Autoscale the pricing API | request | medium | ●● | cka:workloads-scheduling, ckad:configuration | ✓ |
+| `req-0008` | Retained storage for the archive | request | medium | ●● | cka:storage | ✓ |
+| `req-0009` | Lock down database access | request | high | ●● | cka:services-networking, ckad:services-networking, cks:cluster-setup | ✓ |
+| `req-0010` | Put the data team on a budget | request | low | ●● | ckad:configuration, cka:workloads-scheduling | ✓ |
+| `sec-0001` | Audit finding on payments-worker | security | critical | ●● | cks:microservice-vulnerabilities, ckad:security | ✓ |
+| `sec-0002` | Enforce the restricted Pod Security Standard | security | high | ●●● | cks:microservice-vulnerabilities, ckad:security | ✓ |
+| `sec-0003` | Database password in plain sight | security | critical | ● | ckad:security, cks:microservice-vulnerabilities | ✓ |
+| `sec-0004` | metrics-agent carries an API token it never uses | security | medium | ●● | cks:cluster-hardening, ckad:security | ✓ |
+| `sec-0005` | Make thumbnailer's filesystem immutable | security | high | ●● | cks:monitoring-logging-runtime-security, ckad:security | ✓ |
+| `sec-0006` | CI deployer is cluster-admin | security | critical | ●● | cks:cluster-hardening, cka:cluster-architecture | ✓ |
+| `trb-0001` | checkout-api is crash looping | troubleshoot | high | ● | cka:troubleshooting, ckad:configuration | ✓ |
+| `trb-0002` | shop-api Service returns nothing | troubleshoot | high | ● | cka:services-networking, ckad:services-networking | ✓ |
+| `trb-0003` | ledger pods stuck in Pending | troubleshoot | medium | ● | cka:workloads-scheduling, ckad:configuration | ✓ |
+| `trb-0004` | uploader can't get its volume | troubleshoot | high | ●● | cka:storage, cka:troubleshooting | ✓ |
+| `trb-0005` | catalog restarts every minute | troubleshoot | high | ● | ckad:observability, cka:troubleshooting | ✓ |
+| `trb-0006` | notifier can't resolve mail-relay | troubleshoot | high | ●● | cka:services-networking, cka:troubleshooting | ✓ |
+| `trb-0007` | frontend can't reach api after policy rollout | troubleshoot | critical | ●● | cka:services-networking, ckad:services-networking, cks:cluster-setup | ✓ |
+| `trb-0008` | indexer keeps dying on startup | troubleshoot | medium | ●● | cka:troubleshooting, ckad:configuration | ✓ |
+| `trb-0009` | orders stuck in Init | troubleshoot | high | ●● | ckad:application-design, cka:services-networking | ✓ |
+
+**Coverage by curriculum domain** (a scenario can count toward several):
+
+- **CKA**: cluster-architecture 4, services-networking 9, storage 3, troubleshooting 9, workloads-scheduling 8
+- **CKAD**: application-design 4, configuration 7, deployment 3, observability 3, security 7, services-networking 6
+- **CKS**: cluster-hardening 4, cluster-setup 2, microservice-vulnerabilities 3, monitoring-logging-runtime-security 1
+<!-- catalog:end -->
+
+## Changes from the design spec
+
+The game follows `K8s Ticket Lab - Design Spec`, with these deliberate differences:
+
+- **CLI is `ktl`, not `shift`.** `shift` is a bash builtin, so a `shift` executable would never run.
+- **`player_access.cluster`**: per-ticket ClusterRole rules (e.g. create PVs, label one node).
+  Without them a namespace-scoped player can't solve cluster-scoped tickets such as `req-0001`.
+- **Player identity**: the per-ticket ServiceAccount lives in `ktl-system` (not the ticket
+  namespace) so it doesn't show up in, or get deleted with, the player's resources. It survives
+  Reset, so the kubeconfig stays valid.
+- **Validator runs the solution as the player**, proving solvability with real permissions.
+- New schema fields: `broken_images` (intentionally unpullable tags), `teardown.steps`
+  (undo node labels, remove Retained PVs), `solution.answer` (investigate: prints the
+  right answer). For investigate tickets a shortcut's stdout is a wrong guess to submit.
+- Checks run with plain `bash -c` (no `pipefail`), matching the spec's `… | grep -qx no` idioms.
+
+## Repo layout
+
+```
+backend/app/     FastAPI app, state machine, deploy/teardown, checker, queue, scoring
+backend/tests/   unit tests (fake deployer)
+web/             dashboard (vanilla HTML/JS/CSS, polls /api/state)
+cli/ktl          terminal companion (stdlib Python)
+scenarios/       one directory per scenario
+schemas/         scenario JSON schema
+tools/           validator, batch validation, catalog
+cluster/         VM provisioning (libvirt + cloud-init + k3s) and add-ons
+```
+
+Runtime data (SQLite DB, kubeconfigs, ticket logs, VM ssh key) lives in
+`~/.local/share/k8s-ticket-lab/`, outside the repo. Ticket setup and check output is logged to
+`logs/ticket-<n>-<id>.log` there; the player only ever sees check names.
+
+## License
+
+MIT, see `LICENSE`. Scenarios are original; no exam questions or third-party lab text.

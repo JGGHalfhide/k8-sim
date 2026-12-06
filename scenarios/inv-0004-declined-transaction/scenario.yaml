@@ -1,0 +1,53 @@
+id: inv-0004
+title: Find the declined transaction
+type: investigate
+severity: high
+difficulty: 1
+domains: [ckad:observability, cka:troubleshooting]
+par_seconds: 240
+images: [busybox:1.36]
+description: |
+  A customer says their payment was declined a few minutes ago. Pod `payments-gateway` has
+  two containers: `gateway` handles requests and `audit` records every decision.
+
+  Enter the **transaction ID** (format `TX-…`) that was **DECLINED**.
+setup:
+  steps:
+    - apply: setup/gateway.yaml
+    - wait: pod/payments-gateway --for=condition=Ready
+    - run: setup/wait-for-decline.sh
+answer:
+  prompt: Transaction ID
+checks:
+  - name: The submitted ID is the declined transaction
+    run: |
+      expected=$(kubectl -n "$NS" logs payments-gateway -c audit | sed -n 's/.*DECLINED txn=\(TX-[0-9]*\).*/\1/p' | head -1)
+      [ -n "$expected" ] && [ "$ANSWER" = "$expected" ]
+  - name: payments-gateway was not restarted or replaced
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get pod payments-gateway -o jsonpath='{.status.containerStatuses[*].restartCount}')" = "0 0" ]
+hints:
+  - tier: 1
+    text: "`kubectl logs` on a multi-container pod needs to know which container you mean."
+  - tier: 2
+    text: The decision is recorded by the audit container. Use `-c audit`.
+  - tier: 3
+    text: "`kubectl logs payments-gateway -c audit | grep DECLINED`"
+solution:
+  explanation: |
+    With more than one container, `kubectl logs` needs `-c <container>` (or `--all-containers`).
+    The gateway container only logs request IDs; the audit container logs the decision.
+  commands:
+    - kubectl -n t-inv-0004 logs payments-gateway -c audit | grep DECLINED
+  answer: |
+    kubectl -n "$NS" logs payments-gateway -c audit | sed -n 's/.*DECLINED txn=\(TX-[0-9]*\).*/\1/p' | head -1
+shortcuts:
+  - kubectl -n "$NS" logs payments-gateway -c gateway | grep -o 'TX-[0-9]*' | head -1
+  - kubectl -n "$NS" logs payments-gateway -c audit | grep -o 'TX-[0-9]*' | head -1
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 36.4

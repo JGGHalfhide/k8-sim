@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/k8s-ticket-lab/schemas/scenario.schema.json",
+  "title": "K8s Ticket Lab scenario",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "type", "severity", "difficulty", "domains", "par_seconds",
+               "description", "checks", "hints", "solution", "shortcuts"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^(req|trb|sec|chg|rbac|inv)-[0-9]{4}$"},
+    "title": {"type": "string", "minLength": 4, "maxLength": 80},
+    "type": {"enum": ["request", "troubleshoot", "security", "change", "rbac", "investigate"]},
+    "severity": {"enum": ["critical", "high", "medium", "low"]},
+    "difficulty": {"enum": [1, 2, 3]},
+    "domains": {
+      "type": "array", "minItems": 1,
+      "items": {"type": "string", "pattern": "^(cka|ckad|cks):[a-z0-9-]+$"}
+    },
+    "par_seconds": {"type": "integer", "minimum": 60, "maximum": 3600},
+    "images": {"type": "array", "items": {"type": "string", "pattern": "^[^\\s]+:[^\\s]+$"}},
+    "broken_images": {
+      "description": "Images referenced on purpose that cannot or must not be pulled (e.g. a bad tag in a broken rollout). Never pre-pulled.",
+      "type": "array", "items": {"type": "string"}
+    },
+    "description": {"type": "string", "minLength": 20},
+    "player_access": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "cluster": {
+          "description": "Extra ClusterRole rules for the player, created per ticket. ${NS} and ${TICKET_ID} are substituted.",
+          "type": "array",
+          "items": {"type": "object", "required": ["verbs"]}
+        }
+      }
+    },
+    "setup": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}}
+    },
+    "teardown": {
+      "description": "Extra steps run before namespace deletion, e.g. to undo node labels.",
+      "type": "object", "additionalProperties": false,
+      "properties": {"steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}}
+    },
+    "checks": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "run"],
+        "properties": {
+          "name": {"type": "string", "minLength": 3},
+          "kind": {"enum": ["requirement", "guard"]},
+          "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 300},
+          "run": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "answer": {
+      "type": "object", "additionalProperties": false, "required": ["prompt"],
+      "properties": {"prompt": {"type": "string"}}
+    },
+    "hints": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["tier", "text"],
+        "properties": {"tier": {"enum": [1, 2, 3]}, "text": {"type": "string", "minLength": 5}}
+      }
+    },
+    "solution": {
+      "type": "object", "additionalProperties": false, "required": ["explanation"],
+      "anyOf": [{"required": ["commands"]}, {"required": ["apply"]}],
+      "properties": {
+        "explanation": {"type": "string", "minLength": 10},
+        "commands": {"type": "array", "items": {"type": "string"}},
+        "apply": {"type": "string"},
+        "answer": {"type": "string", "description": "investigate only: a shell snippet whose stdout is the correct answer, used by the validator"}
+      }
+    },
+    "shortcuts": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "cleanup": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9.]+/[a-z0-9.${}_-]+$"}},
+    "validation": {
+      "type": "object",
+      "properties": {
+        "validated": {"type": "boolean"},
+        "validated_at": {"type": "string"},
+        "k3s_version": {"type": "string"},
+        "seconds": {"type": "number"}
+      }
+    }
+  },
+  "$defs": {
+    "step": {
+      "type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+      "properties": {
+        "apply": {"type": "string"},
+        "wait": {"type": "string"},
+        "run": {"type": "string"}
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+id: req-0003
+title: Route shop and blog hostnames through Ingress
+type: request
+severity: medium
+difficulty: 2
+domains: [cka:services-networking, ckad:services-networking]
+par_seconds: 480
+images: [busybox:1.36]
+description: |
+  Marketing is launching two sites that share the cluster's Ingress controller (Traefik,
+  IngressClass `traefik`). Services `shop` and `blog` already exist on port 80.
+
+  Create Ingress `storefront` that routes:
+
+  - host `shop.t-req-0003.lab` → Service `shop`, port 80
+  - host `blog.t-req-0003.lab` → Service `blog`, port 80
+
+  Traefik is reachable in-cluster at `http://traefik.kube-system`; test with
+  `wget -qO- --header "Host: shop.t-req-0003.lab" http://traefik.kube-system` from the `client` pod.
+setup:
+  steps:
+    - apply: setup/sites.yaml
+    - wait: deployment/shop --for=condition=Available
+    - wait: deployment/blog --for=condition=Available
+    - wait: pod/client --for=condition=Ready
+checks:
+  - name: Ingress storefront uses IngressClass traefik
+    run: |
+      kubectl -n "$NS" get ingress storefront -o jsonpath='{.spec.ingressClassName}' | grep -qx traefik
+  - name: shop.t-req-0003.lab serves the shop
+    run: |
+      for i in 1 2 3 4 5; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 --header "Host: shop.$NS.lab" http://traefik.kube-system 2>/dev/null | grep -qx 'shop site' && exit 0
+        sleep 2
+      done; exit 1
+  - name: blog.t-req-0003.lab serves the blog
+    run: |
+      for i in 1 2 3 4 5; do
+        kubectl -n "$NS" exec client -- wget -qO- -T 3 --header "Host: blog.$NS.lab" http://traefik.kube-system 2>/dev/null | grep -qx 'blog site' && exit 0
+        sleep 2
+      done; exit 1
+  - name: shop and blog Services are unchanged
+    kind: guard
+    run: |
+      [ "$(kubectl -n "$NS" get svc shop blog -o jsonpath='{.items[*].spec.selector.app}')" = "shop blog" ]
+hints:
+  - tier: 1
+    text: One Ingress can hold several rules, one per host.
+  - tier: 2
+    text: "Set `spec.ingressClassName: traefik` and give each rule a `host` and a backend `service.name` / `service.port.number`."
+  - tier: 3
+    text: "`kubectl create ingress storefront --class=traefik --rule='shop.t-req-0003.lab/*=shop:80' --rule='blog.t-req-0003.lab/*=blog:80'`"
+solution:
+  explanation: |
+    Create one Ingress with two host rules, each sending path `/` (Prefix) to its Service on
+    port 80. Traefik watches Ingresses with class `traefik` and starts routing by Host header.
+  apply: solution/ingress.yaml
+shortcuts:
+  - kubectl -n "$NS" create ingress storefront --class=traefik --rule="shop.$NS.lab/*=shop:80" --rule="blog.$NS.lab/*=shop:80"
+  - kubectl -n "$NS" create ingress storefront --class=nginx --rule="shop.$NS.lab/*=shop:80" --rule="blog.$NS.lab/*=blog:80"
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 87.0

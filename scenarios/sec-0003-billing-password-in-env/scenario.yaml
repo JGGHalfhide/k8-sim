@@ -1,0 +1,59 @@
+id: sec-0003
+title: Database password in plain sight
+type: security
+severity: critical
+difficulty: 1
+domains: [ckad:security, cks:microservice-vulnerabilities]
+par_seconds: 360
+images: [busybox:1.36]
+description: |
+  Anyone who can read Deployments can see the `billing` database password: it's a literal
+  `DB_PASSWORD` value in the pod template.
+
+  Move it into a Secret named **`billing-db`** under key **`password`** (same value) and have
+  the container read `DB_PASSWORD` from that Secret. No env var in the Deployment may still
+  carry the literal password.
+setup:
+  steps:
+    - apply: setup/billing.yaml
+    - run: setup/drop-last-applied.sh
+    - wait: deployment/billing --for=condition=Available
+checks:
+  - name: Secret billing-db holds the password
+    run: |
+      kubectl -n "$NS" get secret billing-db -o jsonpath='{.data.password}' | base64 -d | grep -qx 'tr0ub4dor-billing-7'
+  - name: DB_PASSWORD comes from secret billing-db key password
+    run: |
+      [ "$(kubectl -n "$NS" get deploy billing -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="DB_PASSWORD")].valueFrom.secretKeyRef.name}/{.spec.template.spec.containers[0].env[?(@.name=="DB_PASSWORD")].valueFrom.secretKeyRef.key}')" = billing-db/password ]
+  - name: The Deployment no longer contains the literal password
+    run: |
+      ! kubectl -n "$NS" get deploy billing -o yaml | grep -q 'tr0ub4dor-billing-7'
+  - name: billing is running with the password in its environment
+    kind: guard
+    run: |
+      kubectl -n "$NS" rollout status deploy/billing --timeout=45s &&
+      kubectl -n "$NS" exec deploy/billing -- printenv DB_PASSWORD | grep -qx 'tr0ub4dor-billing-7'
+hints:
+  - tier: 1
+    text: "`kubectl create secret generic` can take `--from-literal=key=value`."
+  - tier: 2
+    text: An env var can use `valueFrom.secretKeyRef` instead of `value`.
+  - tier: 3
+    text: "`kubectl set env deploy/billing --from=secret/billing-db` would add PASSWORD, not DB_PASSWORD. Edit the env entry so it has valueFrom.secretKeyRef {name: billing-db, key: password}."
+solution:
+  explanation: |
+    Create the Secret, then replace the env var's literal `value` with a `secretKeyRef`.
+    Changing the pod template rolls out new pods that read the value from the Secret at start.
+    Secrets are only base64-encoded, so also restrict who can `get secrets` with RBAC.
+  commands:
+    - kubectl -n t-sec-0003 create secret generic billing-db --from-literal=password='tr0ub4dor-billing-7'
+    - kubectl -n t-sec-0003 patch deploy billing --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/env/0","value":{"name":"DB_PASSWORD","valueFrom":{"secretKeyRef":{"name":"billing-db","key":"password"}}}}]'
+shortcuts:
+  - kubectl -n "$NS" create secret generic billing-db --from-literal=password='tr0ub4dor-billing-7'
+  - kubectl -n "$NS" patch deploy billing --type json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/env"}]'
+
+validation:
+  validated: true
+  validated_at: '2026-12-05'
+  k3s_version: v1.37.3+k3s1
+  seconds: 43.6

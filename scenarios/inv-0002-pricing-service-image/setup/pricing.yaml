@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: pricing, release: 2026-09}
+  template:
+    metadata:
+      labels: {app: pricing, release: 2026-09}
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-fall
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: pricing, release: 2026-11}
+  template:
+    metadata:
+      labels: {app: pricing, release: 2026-11}
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27-alpine
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: pricing-legacy}
+  template:
+    metadata:
+      labels: {app: pricing-legacy, release: 2026-11}
+    spec:
+      containers:
+        - name: api
+          image: busybox:1.36
+          command: [sh, -c, "mkdir -p /www && httpd -f -p 80 -h /www"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing
+spec:
+  selector: {app: pricing, release: 2026-11}
+  ports: [{port: 80}]
