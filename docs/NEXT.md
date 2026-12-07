@@ -25,8 +25,14 @@ KUBECONFIG=~/.local/share/k8s-ticket-lab/admin.kubeconfig kubectl get nodes
 .venv/bin/python -m uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8080
 ```
 
-The DB still holds test shift #1. Press **New shift** to start fresh, or delete
-`~/.local/share/k8s-ticket-lab/lab.db` for a clean history.
+Use `--host 0.0.0.0` to reach the dashboard from other devices on the home network
+(http://<host LAN IP>:8080). Only the dashboard is reachable from them: the cluster is on
+libvirt's NAT network, so kubectl still runs on this host (or over ssh to it). There's no auth,
+so only on a trusted network. `config.yaml`'s `server:` section is not used; the uvicorn
+command line decides host and port.
+
+Progress lives in `~/.local/share/k8s-ticket-lab/lab.db` and survives reboots. An in-progress
+ticket's timer is wall-clock, so downtime counts against par. Delete the DB for a clean history.
 
 ## Recent gotchas worth remembering
 
@@ -37,6 +43,13 @@ Scenario-authoring lessons are in `CLAUDE.md` ("More lessons from authoring"). O
   because it would leak the password.
 - Never `pkill -f <pattern>` from a shell whose own command line contains the pattern: the shell
   kills itself. Look up the PID with `pgrep` first, then `kill` it.
+- Before starting the backend for the user, check port 8080 isn't held by a server from an
+  earlier session (`ss -ltnp | grep :8080`).
+- README screenshots (`docs/img/`) came from the real app run against a fake deployer with
+  scripted history (as in `backend/tests`), then rendered to static pages with a stubbed
+  `fetch` and synchronous `render()` and shot with `firefox --headless --screenshot`. The
+  render must be synchronous or the shot fires before data arrives. They use only demo data,
+  never the live DB or home paths.
 - Docs links rot: run `tools/check_links.py` now and then (kubernetes.io moves pages; it
   reports redirects too).
 - A full sequential `tools/validate_all.sh` now takes about 2 hours. Run 3 globs in parallel (each
@@ -52,6 +65,9 @@ Scenario-authoring lessons are in `CLAUDE.md` ("More lessons from authoring"). O
     need a throwaway VM per ticket.
   - CRDs and operators; `kubectl debug` with ephemeral containers; Kustomize components.
 - **Engine ideas:**
+  - Read `server.host`/`port` from `config.yaml` with a `python -m app` entry point (offered,
+    not wanted yet). An "End shift" button was also offered and declined: starting a new queue
+    closes the old one.
   - End-of-shift summary when the last ticket closes (career stats exist: **Stats** / `ktl stats`).
   - `ktl watch` that streams check results.
   - Optional time-attack mode.
