@@ -228,3 +228,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-varian
 .topic-stat b { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 19px; }
 .size-row[hidden] { display: none; }
 .stats .card.wide { grid-column: 1 / -1; }
+/* long names (domains, scenario titles) wrap instead of pushing the numbers out of the card */
+.tbl td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.stats, .stats .card { scrollbar-color: var(--line) transparent; }
