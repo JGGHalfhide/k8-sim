@@ -171,6 +171,7 @@ scenarios assume k3s specifics (Traefik, local-path); see `CLAUDE.md`.
 | Run checks. Failing reveals the next hint | **Resolved** / **Submit** | `ktl resolve trb-0001 [answer]` |
 | Redeploy from scratch; timer and hints carry over | **Reset** | `ktl reset trb-0001` |
 | Forfeit (0 points) and show the solution | **Quit** | `ktl quit trb-0001` |
+| Delete a closed ticket's namespace once you're done exploring | **Tear down resources** | `ktl teardown trb-0001` |
 | Stats per mode (All / Shifts / Quick): by type and domain, streaks, time vs par, recent queues | **Stats** | `ktl stats [shift\|quick]` |
 
 **Ticket types:** *request* (build something new), *troubleshoot* (it's broken, find out why),
@@ -186,6 +187,11 @@ is resolved or forfeited, on the dashboard and in `ktl show` / `ktl hint`.
 
 Some tickets come with files (a Helm chart, a Kustomize base): they are copied to a fresh
 working directory shown on the ticket and exported as `$KTL_WORKDIR` by `ktl env`.
+
+A resolved or forfeited ticket keeps its namespace and your kubeconfig, so you can explore the
+result or try the solution, until you tear it down. Starting a new queue tears down every kept
+namespace, and kept namespaces share the active-ticket slots: starting a ticket when they are full
+tears down the oldest kept one.
 
 At most 2 tickets are active at once. Each runs in namespace `t-<id>`. Your kubeconfig has
 `admin` in that namespace, read-only cluster info (nodes, PVs, StorageClasses, metrics…), and

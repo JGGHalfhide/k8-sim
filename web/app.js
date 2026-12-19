@@ -197,10 +197,16 @@ function renderDetail(force) {
     html += `<div class="card"><h3>Setup failed</h3><p class="error">${esc(t.last_error)}</p><p class="muted">The namespace was torn down; you can Start again.</p></div>`;
   }
 
-  if (inProg) {
+  const kept = closed && t.resources === "kept";
+  if (closed && t.resources === "tearing_down") {
+    html += `<div class="card"><div class="progress"><span class="spinner"></span><span>Tearing down namespace <code>${esc(t.namespace)}</code>…</span></div></div>`;
+  }
+  if (inProg || kept) {
     html += `
       <div class="card">
-        <h3>Your access</h3>
+        <h3>${kept ? "Resources still up" : "Your access"}</h3>
+        ${kept ? `<p class="muted">The ticket is closed but its namespace and your access stay until you tear them down,
+          start a new queue, or start a ticket that needs the slot. Explore freely: nothing you do now is scored.</p>` : ""}
         <p class="muted">Namespace <code>${esc(t.namespace)}</code>. Point kubectl at the ticket kubeconfig:</p>
         <div class="kc-row"><pre><code>${esc(kcCmd)}</code></pre>
           <button class="btn small" data-copy="${esc(kcCmd)}">Copy</button>
@@ -210,6 +216,8 @@ function renderDetail(force) {
         <div class="kc-row"><pre><code>cd ${esc(t.workdir)}</code></pre>
           <button class="btn small" data-copy="cd ${esc(t.workdir)}">Copy</button></div>` : ""}
         ${(t.requires || []).length ? `<p class="muted">Tools: kubectl, ${t.requires.map((r) => `<code>${esc(r)}</code>`).join(", ")}</p>` : ""}
+        ${kept ? `<div class="actions"><span class="spacer"></span>
+          <button class="btn danger" data-act="teardown" ${b ? "disabled" : ""}>${b === "teardown" ? "Tearing down…" : "Tear down resources"}</button></div>` : ""}
       </div>`;
   }
 
@@ -313,6 +321,7 @@ $("#detail").addEventListener("click", async (e) => {
   const a = btn.dataset.act;
   if (a === "quit" && !confirm("Quit this ticket? It scores 0 points and the solution is revealed.")) return;
   if (a === "hint" && !confirm("Reveal the next hint? It costs 15% of this ticket's points.")) return;
+  if (a === "teardown" && !confirm(`Delete namespace ${t.namespace} and your access to it?`)) return;
   if (a === "reset" && !confirm("Tear down and redeploy this ticket? The timer keeps running.")) return;
   const body = a === "resolve" && t.type === "investigate" ? { answer: ($("#answer") || {}).value || "" } : undefined;
   act(t, a, body);

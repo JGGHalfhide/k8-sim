@@ -176,9 +176,19 @@ def test_full_lifecycle(lab):
     assert r["passed"] and r["score"]["points"] > 0
     view = next(x for x in lab.state()["tickets"] if x["ticket_id"] == tid)
     assert view["state"] == "resolved" and view["hints"] == ["hint 1", "hint 2"] and "solution" not in view
-    assert ("teardown", t["scenario_id"]) in lab.dep.calls
+    # Resources stay up for exploring until torn down.
+    assert ("teardown", t["scenario_id"]) not in lab.dep.calls
+    assert view["resources"] == "kept" and lab.kubeconfig(tid).startswith("apiVersion")
     with pytest.raises(LabError):
         lab.resolve(tid)
+    lab.teardown(tid)
+    assert ("teardown", t["scenario_id"]) in lab.dep.calls
+    view = next(x for x in lab.state()["tickets"] if x["ticket_id"] == tid)
+    assert view["resources"] == "gone"
+    with pytest.raises(LabError):
+        lab.kubeconfig(tid)
+    with pytest.raises(LabError):
+        lab.teardown(tid)
 
 
 def test_quit_reveals_solution_and_scores_zero(lab):
@@ -188,6 +198,54 @@ def test_quit_reveals_solution_and_scores_zero(lab):
     assert sol["explanation"] == "explained"
     view = lab.state()["tickets"][0]
     assert view["state"] == "forfeited" and view["points"] == 0 and view["solution"]
+
+
+def test_quit_keeps_deployed_resources_but_open_ticket_has_none(lab):
+    lab.new_shift(6, random.Random(0))
+    ids = [t["ticket_id"] for t in lab.state()["tickets"]]
+    lab.start(ids[0])
+    lab.quit(ids[0])
+    lab.quit(ids[1])
+    v = {t["ticket_id"]: t for t in lab.state()["tickets"]}
+    assert v[ids[0]]["resources"] == "kept" and v[ids[1]]["resources"] == "gone"
+    assert not any(c[0] == "teardown" for c in lab.dep.calls)
+    with pytest.raises(LabError):
+        lab.teardown(ids[2])           # still open
+
+
+def test_kept_resources_free_their_slot_oldest_first(lab):
+    lab.new_shift(6, random.Random(0))
+    tk = lab.state()["tickets"]
+    ids = [t["ticket_id"] for t in tk]
+    sc = {t["ticket_id"]: t["scenario_id"] for t in tk}
+    lab.start(ids[0]); lab.quit(ids[0])
+    lab.start(ids[1]); lab.quit(ids[1])
+    lab.start(ids[2])                  # 2 kept + 1 new > max_active 2: the oldest kept goes
+    torn = [c[1] for c in lab.dep.calls if c[0] == "teardown"]
+    assert torn == [sc[ids[0]]]
+    lab.start(ids[3])                  # 1 active + 1 kept + 1 new: the other kept goes
+    torn = [c[1] for c in lab.dep.calls if c[0] == "teardown"]
+    assert torn == [sc[ids[0]], sc[ids[1]]]
+
+
+def test_new_queue_tears_down_kept_and_recover_keeps_current(lab):
+    lab.new_shift(6, random.Random(0))
+    t = lab.state()["tickets"][0]
+    lab.start(t["ticket_id"]); lab.quit(t["ticket_id"])
+    lab.recover()                      # current queue: stays up
+    assert not any(c[0] == "teardown" for c in lab.dep.calls)
+    lab.new_shift(6, random.Random(1))
+    assert ("teardown", t["scenario_id"]) in lab.dep.calls
+
+
+def test_recover_finishes_interrupted_teardown(lab):
+    lab.new_shift(6, random.Random(0))
+    t = lab.state()["tickets"][0]
+    lab.start(t["ticket_id"]); lab.quit(t["ticket_id"])
+    lab._x("UPDATE tickets SET teardown_at=1 WHERE id=?", t["ticket_id"])   # died mid-teardown
+    lab.recover()
+    assert ("teardown", t["scenario_id"]) in lab.dep.calls
+    assert lab.state()["tickets"][0]["resources"] == "gone"
 
 
 def test_max_active_and_new_shift_blocked(lab):

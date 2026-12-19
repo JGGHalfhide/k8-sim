@@ -4,7 +4,9 @@
       ^                 |                     |  \\--Quit-------------> forfeited
       +--setup fails----+                     +--Reset--> deploying (timer + hints carry over)
 
-Resolved and forfeited tickets have their namespace torn down in the background.
+Resolved and forfeited tickets keep their namespace and player access so you can explore what's
+there, until you tear them down (`teardown`), start a new queue, or start a ticket that needs
+their slot (kept namespaces count toward `max_active`; the oldest kept one goes first).
 """
 from __future__ import annotations
 
@@ -93,6 +95,9 @@ class Lab:
             self.db.execute("ALTER TABLE shifts ADD COLUMN mode TEXT NOT NULL DEFAULT 'shift'")
         if "topic" not in cols:
             self.db.execute("ALTER TABLE shifts ADD COLUMN topic TEXT NOT NULL DEFAULT 'any'")
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(tickets)")}
+        if "teardown_at" not in cols:   # when teardown of a closed ticket was requested
+            self.db.execute("ALTER TABLE tickets ADD COLUMN teardown_at REAL")
 
     # ------------------------------------------------------------------ scenarios
     def reload_scenarios(self) -> None:
@@ -149,6 +154,11 @@ class Lab:
             f"SELECT COUNT(*) c FROM tickets WHERE state IN ({','.join('?' * len(ACTIVE))})", *ACTIVE
         )[0]["c"]
 
+    def kept(self) -> list[sqlite3.Row]:
+        """Closed tickets whose namespace is still up and not yet being torn down, oldest first."""
+        return self._q("SELECT * FROM tickets WHERE state IN (?,?) AND torn_down=0 AND teardown_at IS NULL "
+                       "ORDER BY ended_at, id", *CLOSED)
+
     def resolve_ref(self, ref: str | int) -> int:
         """Accept a ticket id or a scenario id from the current shift."""
         if isinstance(ref, int) or str(ref).isdigit():
@@ -162,15 +172,22 @@ class Lab:
 
     # ------------------------------------------------------------------ startup
     def recover(self) -> None:
-        """After a restart, anything mid-deploy is unknown: tear it down and reopen it."""
+        """After a restart, anything mid-deploy is unknown: tear it down and reopen it. Finish
+        teardowns that were under way, and those of closed tickets from earlier queues. Kept
+        tickets of the current queue stay up."""
         for row in self._q("SELECT * FROM tickets WHERE state=?", DEPLOYING):
             self._x("UPDATE tickets SET state=?, last_error=?, progress=NULL WHERE id=?",
                     OPEN, "backend restarted during setup", row["id"])
             if row["scenario_id"] in self.scenarios:
                 self._spawn(self._teardown, row["id"], False)
-        for row in self._q("SELECT * FROM tickets WHERE state IN (?,?) AND torn_down=0", RESOLVED, FORFEITED):
+        shift = self.current_shift()
+        for row in self._q("SELECT * FROM tickets WHERE state IN (?,?) AND torn_down=0", *CLOSED):
+            if row["teardown_at"] is None and shift and row["shift_id"] == shift["id"]:
+                continue
             if row["scenario_id"] in self.scenarios:
-                self._spawn(self._teardown, row["id"], True)
+                self._request_teardown(row["id"])
+            else:
+                self._x("UPDATE tickets SET torn_down=1 WHERE id=?", row["id"])
 
     # ------------------------------------------------------------------ shifts
     def topics(self) -> list[dict[str, Any]]:
@@ -221,6 +238,8 @@ class Lab:
             except QueueError as e:
                 raise LabError(str(e)) from e
             now = time.time()
+            for row in self.kept():
+                self._request_teardown(row["id"])
             self._x("UPDATE shifts SET closed_at=? WHERE closed_at IS NULL", now)
             shift_id = self._x("INSERT INTO shifts (created_at, mode, topic) VALUES (?,?,?)", now, mode, topic)
             for i, s in enumerate(picks):
@@ -250,6 +269,10 @@ class Lab:
             max_active = int(self.cfg.queue.get("max_active", 2))
             if self.active_count() >= max_active:
                 raise LabError(f"at most {max_active} tickets can be active at once", 409)
+            # Kept namespaces of closed tickets share the slots: free the oldest ones.
+            kept = self.kept()
+            for old in kept[: max(0, self.active_count() + len(kept) + 1 - max_active)]:
+                self._request_teardown(old["id"])
             self._x("UPDATE tickets SET state=?, last_error=NULL, progress=? WHERE id=?", DEPLOYING, "queued", tid)
         self._spawn(self._deploy, tid, False)
 
@@ -340,8 +363,6 @@ class Lab:
                         out["revealed_hint"] = self._hint_out(s, row["hints_revealed"])
         finally:
             lock.release()
-        if passed:
-            self._spawn(self._teardown, tid, True)
         return out
 
     def reset(self, tid: int) -> None:
@@ -362,13 +383,27 @@ class Lab:
                 raise LabError(f"ticket is {row['state']}; it can be quit when open or in progress", 409)
             if self._tlock(tid).locked():
                 raise LabError("this ticket is busy", 409)
-            was_deployed = row["state"] == IN_PROGRESS
             self._x("UPDATE tickets SET state=?, ended_at=?, points=0 WHERE id=?", FORFEITED, time.time(), tid)
-        if was_deployed:
-            self._spawn(self._teardown, tid, True)
-        else:
-            self._x("UPDATE tickets SET torn_down=1 WHERE id=?", tid)
+            if row["state"] == OPEN:
+                self._x("UPDATE tickets SET torn_down=1 WHERE id=?", tid)
         return self.solution(s)
+
+    def teardown(self, tid: int) -> None:
+        """Delete a closed ticket's namespace and player access once you're done exploring."""
+        with self.lock:
+            row = self._ticket(tid)
+            self._scenario(row)
+            if row["state"] not in CLOSED:
+                raise LabError(f"ticket is {row['state']}; resolve or quit it first", 409)
+            if row["torn_down"]:
+                raise LabError("this ticket's resources are already torn down", 409)
+            if row["teardown_at"] is not None:
+                raise LabError("teardown is already under way", 409)
+            self._request_teardown(tid)
+
+    def _request_teardown(self, tid: int) -> None:
+        self._x("UPDATE tickets SET teardown_at=COALESCE(teardown_at, ?) WHERE id=?", time.time(), tid)
+        self._spawn(self._teardown, tid, True)
 
     def _teardown(self, tid: int, mark: bool) -> None:
         row = self._ticket(tid)
@@ -381,6 +416,8 @@ class Lab:
                     self._x("UPDATE tickets SET torn_down=1 WHERE id=?", tid)
             except Exception as e:  # pragma: no cover
                 logf(f"teardown failed: {e}")
+                # Back to "kept", so the Tear down button offers a retry.
+                self._x("UPDATE tickets SET teardown_at=NULL WHERE id=?", tid)
 
     # ------------------------------------------------------------------ views
     DOCS_WITH_HINT = 2  # reference links unlock with this many hints revealed
@@ -404,12 +441,18 @@ class Lab:
     def kubeconfig(self, tid: int) -> str:
         row = self._ticket(tid)
         s = self._scenario(row)
-        if row["state"] != IN_PROGRESS:
-            raise LabError("the kubeconfig is available while the ticket is in progress", 409)
+        if not self._has_resources(row):
+            raise LabError("the kubeconfig is available while the ticket's resources are up", 409)
         p = self.dep.kubeconfig_path(s)
         if not p.exists():
             raise LabError("kubeconfig missing; try Reset", 410)
         return p.read_text()
+
+    @staticmethod
+    def _has_resources(row: sqlite3.Row) -> bool:
+        """In progress, or closed with its namespace kept (not torn down or being torn down)."""
+        return row["state"] == IN_PROGRESS or (
+            row["state"] in CLOSED and not row["torn_down"] and row["teardown_at"] is None)
 
     def ticket_view(self, row: sqlite3.Row, now: float | None = None) -> dict[str, Any]:
         now = now or time.time()
@@ -426,6 +469,10 @@ class Lab:
             "last_error": row["last_error"],
             "progress": row["progress"] if row["state"] == DEPLOYING else None,
             "torn_down": bool(row["torn_down"]),
+            # closed tickets: "kept" (namespace still up), "tearing_down" or "gone"
+            "resources": None if row["state"] not in CLOSED else
+                         "gone" if row["torn_down"] else
+                         "tearing_down" if row["teardown_at"] is not None else "kept",
         }
         if row["ready_at"]:
             end = row["ended_at"] or now
@@ -434,7 +481,7 @@ class Lab:
             v.update({"title": f"(missing scenario {row['scenario_id']})", "missing": True})
             return v
         v.update(s.public())
-        if s.files_dir and row["state"] == IN_PROGRESS:
+        if s.files_dir and self._has_resources(row):
             v["workdir"] = str(self.cfg.data_dir / "work" / s.id)
         v["worth"] = round(scoring.ticket_points(s.difficulty, s.severity, self.cfg.scoring))
         v["hints"] = [h["text"] for h in s.hints[: row["hints_revealed"]]]

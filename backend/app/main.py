@@ -93,6 +93,11 @@ def create_app(lab: Lab | None = None) -> FastAPI:
     def quit_(ref: str):
         return L().quit(L().resolve_ref(ref))
 
+    @app.post("/api/tickets/{ref}/teardown")
+    def teardown(ref: str):
+        L().teardown(L().resolve_ref(ref))
+        return {"ok": True}
+
     @app.get("/api/tickets/{ref}/kubeconfig", response_class=PlainTextResponse)
     def kubeconfig(ref: str):
         return L().kubeconfig(L().resolve_ref(ref))

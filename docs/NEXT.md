@@ -1,6 +1,6 @@
 # Status and next steps
 
-_Last updated 2026-12-06._
+_Last updated 2026-12-19._
 
 ## Where things stand
 
@@ -33,6 +33,11 @@ command line decides host and port.
 
 Progress lives in `~/.local/share/k8s-ticket-lab/lab.db` and survives reboots. An in-progress
 ticket's timer is wall-clock, so downtime counts against par. Delete the DB for a clean history.
+
+Closed (resolved or forfeited) tickets keep their namespace and player RBAC until **Tear down
+resources** / `ktl teardown`, a new queue, or a Start that needs their slot (oldest kept first).
+`tickets.teardown_at` marks a requested teardown; `recover()` finishes those and tears down closed
+tickets from earlier queues, and leaves the current queue's kept tickets up.
 
 ## Recent gotchas worth remembering
 

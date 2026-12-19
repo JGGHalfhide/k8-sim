@@ -13,6 +13,7 @@
   ktl resolve <ticket> [answer] run the checks
   ktl reset <ticket>            tear down and redeploy (timer and hints carry over)
   ktl quit <ticket>             forfeit and show the solution
+  ktl teardown <ticket>         delete a closed ticket's namespace (kept for exploring until then)
   ktl stats [shift|quick]       career stats: by type, by domain, recent queues
 
 <ticket> is a scenario id (trb-0001) or a ticket number. Server: $KTL_URL (default http://127.0.0.1:8080).
@@ -82,6 +83,8 @@ def status(_args) -> None:
     for t in st["tickets"]:
         state = t["state"].replace("_", " ")
         extra = f" +{t['points']}" if t["state"] == "resolved" else ""
+        if t.get("resources") == "kept":
+            extra += f" {C['d']}(namespace kept){C['x']}"
         timer = f" {fmt(t['elapsed_seconds'])}/{fmt(t['par_seconds'])}" if t.get("elapsed_seconds") is not None and t["state"] in ("in_progress", "deploying") else ""
         print(f"  {SEV.get(t['severity'], '')}{t['severity']:<8}{C['x']} {t['scenario_id']:<10} "
               f"{t['type']:<12} {'●' * t['difficulty']:<3} {state:<11}{extra}{timer}  {t['title']}")
@@ -206,6 +209,7 @@ def resolve(args) -> None:
         print(f"\n{C['g']}{C['b']}Resolved: +{s['points']} points{C['x']}"
               f"{C['d']} (par bonus {'+' + str(s['par_bonus']) if s['under_par'] else 'missed'}, hint penalty -{s['hint_penalty']}){C['x']}")
         print_docs(r.get("docs"))
+        print_kept(t)
     elif r.get("revealed_hint"):
         print(f"\n{C['y']}Hint {r['revealed_hint']['tier']}:{C['x']} {r['revealed_hint']['text']}")
         print_docs(r["revealed_hint"].get("docs"))
@@ -229,6 +233,23 @@ def quit_(args) -> None:
     sol = call(f"/api/tickets/{t['ticket_id']}/quit", "POST", {})
     print_solution(sol)
     print_docs(sol.get("docs"))
+    if t["state"] == "in_progress":
+        print_kept(t)
+
+
+def print_kept(t: dict) -> None:
+    print(f"\n{C['d']}Namespace {t['namespace']} and your kubeconfig stay up for exploring: "
+          f"ktl teardown {t['scenario_id']} when you're done.{C['x']}")
+
+
+def teardown(args) -> None:
+    t = find(args[0])
+    call(f"/api/tickets/{t['ticket_id']}/teardown", "POST", {})
+    print(f"tearing down {t['namespace']}…")
+    while find(args[0]).get("resources") == "tearing_down":
+        time.sleep(1)
+    r = find(args[0]).get("resources")
+    print("done" if r == "gone" else "teardown failed; see the ticket log and try again")
 
 
 def stats(args) -> None:
@@ -268,6 +289,7 @@ def stats(args) -> None:
 
 CMDS = {"status": (status, 0), "show": (show, 1), "shift": (new_shift, 0), "start": (start, 1), "env": (env, 1),
         "kubeconfig": (kubeconfig, 1), "hint": (hint, 1), "resolve": (resolve, 1), "reset": (reset, 1), "quit": (quit_, 1),
+        "teardown": (teardown, 1),
         "stats": (stats, 0), "quick": (quick, 0), "topics": (topics, 0)}
 
 
